@@ -27,10 +27,8 @@ import { track } from './usage.ts';
 /** Same branch on both sides (e.g. you're on main): ask which branch to review instead of showing nothing. */
 function showBranchPicker(): void {
   // Skip a remote branch when its local copy is already listed (origin/x next to x).
-  const all = new Set(state.meta.branches);
-  const recent = state.meta.branches
-    .filter((b) => b !== state.base && !all.has(b.slice(b.indexOf('/') + 1)))
-    .slice(0, 12);
+  const copies = new Set(state.meta.remoteCopies);
+  const recent = state.meta.branches.filter((b) => b !== state.base && !copies.has(b)).slice(0, 12);
   $('#files').innerHTML = `<div class="empty-state picker">
       <p>You're on <b>${esc(state.base)}</b>. Which branch do you want to review?</p>
       <div class="picker-list">${recent.map((b) => `<button data-branch="${esc(b)}">${esc(b)}</button>`).join('')}</div>
@@ -45,9 +43,9 @@ function showBranchPicker(): void {
 }
 
 /** Which paths have uncommitted changes, if the branch under review is checked out here. */
-async function fetchUncommitted(): Promise<string[] | null> {
+async function fetchUncommitted(): Promise<Uncommitted> {
   const res = await fetch(`/api/uncommitted?${new URLSearchParams({ head: state.head })}`);
-  return res.ok ? ((await res.json()) as Uncommitted).paths : null;
+  return res.ok ? ((await res.json()) as Uncommitted) : { paths: null, skipped: [] };
 }
 
 /** A file's diff as text, to tell whether it changed between two loads. */
@@ -66,9 +64,39 @@ function showUncommittedTag(): void {
  * to the tab: nothing happens unless the files changed, and then you keep your place.
  */
 export async function loadDiff({ refresh = false } = {}): Promise<void> {
+  const seq = ++loadSeq;
+  try {
+    await load(refresh, () => seq !== loadSeq);
+  } catch (e) {
+    // Most likely the server was stopped. A quiet refresh stays quiet; the next one tries again.
+    if (refresh || seq !== loadSeq) return;
+    const message = e instanceof Error ? e.message : String(e);
+    track('diff-error', { message });
+    showLoadError(`Couldn't load the diff: ${message}. Is margin still running?`);
+  } finally {
+    if (seq === loadSeq) loading = false;
+  }
+}
+
+/** Bumped by every load: a load that finds it changed was overtaken by a newer one and stops. */
+let loadSeq = 0;
+let loading = false;
+
+function showLoadError(message: string): void {
+  $('#files').innerHTML = `<p class="empty-state">${esc(message)}</p>`;
+  state.files = [];
+  state.loadedPair = null;
+  state.shown = '';
+  renderTree();
+  updateProgress();
+}
+
+async function load(refresh: boolean, stale: () => boolean): Promise<void> {
+  loading = true;
   const main = $('#files');
   history.replaceState(null, '', `?${new URLSearchParams({ base: state.base, head: state.head })}`);
-  const paths = prefs.uncommitted ? await fetchUncommitted() : null;
+  const { paths, skipped } = prefs.uncommitted ? await fetchUncommitted() : { paths: null, skipped: [] };
+  if (stale()) return;
   state.checkedOut = paths !== null;
   const uncommitted = paths?.length ? new Set(paths) : null;
   // On main with nothing uncommitted there's nothing to show: ask which branch to review.
@@ -92,21 +120,22 @@ export async function loadDiff({ refresh = false } = {}): Promise<void> {
   if (!refresh) main.innerHTML = '<p class="empty-state">Loading…</p>';
   const res = await fetch(`/api/diff?${params}`);
   const patch = res.ok ? await res.text() : '';
+  if (stale()) return;
   const shown = `${params}\n${[...(uncommitted ?? [])].join('\0')}\n${patch}`;
-  if (refresh && (shown === state.shown || !res.ok)) return;
+  // Redrawing would throw away a note you're typing: the next refresh tries again.
+  if (refresh && (shown === state.shown || !res.ok || editorOpen())) return;
   state.shown = shown;
   state.uncommitted = uncommitted;
   showUncommittedTag();
   if (!res.ok) {
     const { error } = (await res.json().catch(() => ({ error: res.statusText }))) as ApiError;
     track('diff-error', { message: error });
-    main.innerHTML = `<p class="empty-state">Couldn't compare: ${esc(error)}</p>`;
-    state.files = [];
-    state.loadedPair = null;
-    renderTree();
-    updateProgress();
-    return;
+    return showLoadError(`Couldn't compare: ${error}`);
   }
+  if (skipped.length && !refresh)
+    toast(
+      `Left out ${skipped.length} new file${skipped.length === 1 ? '' : 's'} over 1 MB or past the first 300: ${skipped.slice(0, 3).join(', ')}${skipped.length > 3 ? '…' : ''}`,
+    );
 
   // Reloading the same pair (context or whitespace change) keeps what you had collapsed.
   const keepCollapsed =
@@ -116,7 +145,10 @@ export async function loadDiff({ refresh = false } = {}): Promise<void> {
   // A refresh keeps your place: the file at the top of the screen, and how far into it you were.
   const anchor = refresh ? state.files[state.current] : undefined;
   const offset = anchor ? main.scrollTop - anchor.sec.offsetTop : 0;
-  if (!refresh) await loadReview();
+  if (!refresh) {
+    await loadReview();
+    if (stale()) return;
+  }
   // A file you marked viewed that changed since is back to unviewed, like on GitHub.
   const changed = refresh
     ? files.filter(
@@ -195,12 +227,9 @@ export function setViewed(f: FileView, viewed: boolean, via: 'checkbox' | 'x'): 
   if (viewed) goToFile(f);
 }
 
-let refreshing = false;
-
 /** Coming back to the tab: your files may have changed while you were away. */
 export function refreshIfChanged(): void {
   // Redrawing would throw away a note you're typing.
-  if (refreshing || !prefs.uncommitted || !state.checkedOut || editorOpen()) return;
-  refreshing = true;
-  void loadDiff({ refresh: true }).finally(() => (refreshing = false));
+  if (loading || !prefs.uncommitted || !state.checkedOut || editorOpen()) return;
+  void loadDiff({ refresh: true });
 }

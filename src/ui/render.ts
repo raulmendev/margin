@@ -120,14 +120,16 @@ function emptyNotice(f: DiffFile): string {
   return 'Only file permissions changed.';
 }
 
+const fileNotesHtml = (f: FileView): string =>
+  `<div class="file-notes">${notesFor(fileKey(f.path)).map(noteHtml).join('')}</div>`;
+
 function fileBody(f: FileView): string {
-  const fileNotes = notesFor(fileKey(f.path)).map(noteHtml).join('');
   let inner: string;
   if (f.binary || !f.hunks.length) inner = `<p class="notice">${emptyNotice(f)}</p>`;
   // A wholly added or deleted file has nothing to put on one side, so split view would be half blank.
   else if (prefs.view === 'split' && f.status !== 'A' && f.status !== 'D') inner = splitTable(f);
   else inner = unifiedTable(f);
-  return `<div class="file-notes">${fileNotes}</div>${inner}`;
+  return fileNotesHtml(f) + inner;
 }
 
 function pathHtml(f: DiffFile): string {
@@ -165,7 +167,8 @@ export function renderBody(f: FileView): void {
   clearWordRanges(f);
   f.cells = new Map();
   if (f.big && !f.revealed) {
-    body.innerHTML = `<p class="notice">Large diff (${f.add + f.del} changed lines) hidden to keep things fast.<button data-act="show-big">Show it</button></p>`;
+    // Notes on the whole file still show, and have somewhere to go, while the diff is hidden.
+    body.innerHTML = `${fileNotesHtml(f)}<p class="notice">Large diff (${f.add + f.del} changed lines) hidden to keep things fast.<button data-act="show-big">Show it</button></p>`;
     f.rendered = false;
     return;
   }

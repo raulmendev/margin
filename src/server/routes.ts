@@ -68,7 +68,7 @@ export function createHandler(config: AppConfig) {
       root,
       base: config.base,
       head: config.head,
-      branches: await listBranches(root),
+      ...(await listBranches(root)),
       record: config.record,
     });
   }
@@ -112,14 +112,18 @@ export function createHandler(config: AppConfig) {
     // from reading diffs or writing notes through the user's browser.
     if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host ?? ''))
       return send(res, 403, 'forbidden', 'text/plain');
+    // Other sites can send simple POSTs here without asking first; browsers mark them with their Origin.
+    const origin = req.headers.origin;
+    if (req.method !== 'GET' && origin !== undefined && origin !== `http://${req.headers.host}`)
+      return send(res, 403, 'forbidden', 'text/plain');
     try {
       if (url.pathname === '/api/meta') return await meta(res);
       if (url.pathname === '/api/diff') return await diffRoute(url, res);
       if (url.pathname === '/api/review') return await reviewRoute(req, url, res);
       if (url.pathname === '/api/uncommitted') {
         const head = url.searchParams.get('head') ?? '';
-        if (!(await isCheckedOut(root, head))) return send(res, 200, { paths: null });
-        return send(res, 200, { paths: await uncommittedPaths(root) });
+        if (!(await isCheckedOut(root, head))) return send(res, 200, { paths: null, skipped: [] });
+        return send(res, 200, await uncommittedPaths(root));
       }
       if (url.pathname === '/api/file') {
         const ref = url.searchParams.get('ref');

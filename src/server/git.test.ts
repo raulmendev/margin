@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { parsePatch } from '../diff/parse.ts';
 import {
   currentBranch,
   diff,
@@ -49,7 +50,20 @@ describe('against a real repository', () => {
     );
     expect(await currentBranch(dir)).toBe('feature');
     expect(await guessBase(dir)).toBe('main');
-    expect(await listBranches(dir)).toEqual(expect.arrayContaining(['main', 'feature']));
+    expect((await listBranches(dir)).branches).toEqual(expect.arrayContaining(['main', 'feature']));
+  });
+
+  it('marks remote branches that mirror a local one, and only those', async () => {
+    run('branch', 'x');
+    run('branch', 'topic/x');
+    run('update-ref', 'refs/remotes/origin/feature', 'HEAD');
+    run('update-ref', 'refs/remotes/origin/only-remote', 'HEAD');
+    const { branches, remoteCopies } = await listBranches(dir);
+    expect(branches).toEqual(expect.arrayContaining(['x', 'topic/x', 'origin/feature', 'origin/only-remote']));
+    expect(remoteCopies).toEqual(['origin/feature']);
+    run('branch', '-q', '-D', 'x', 'topic/x');
+    run('update-ref', '-d', 'refs/remotes/origin/feature');
+    run('update-ref', '-d', 'refs/remotes/origin/only-remote');
   });
 
   it('validates refs against the repo', async () => {
@@ -73,10 +87,12 @@ describe('against a real repository', () => {
       writeFileSync(path.join(dir, 'new.txt'), 'brand new\n');
       writeFileSync(path.join(dir, '.gitignore'), 'ignored.txt\n');
       writeFileSync(path.join(dir, 'ignored.txt'), 'secret\n');
+      writeFileSync(path.join(dir, 'dump.csv'), 'a,b\n'.repeat(300_000));
+      writeFileSync(path.join(dir, 'café.txt'), 'hola\n');
     });
     afterAll(() => {
       run('checkout', '--', 'a.txt');
-      for (const f of ['new.txt', '.gitignore', 'ignored.txt']) unlinkSync(path.join(dir, f));
+      for (const f of ['new.txt', '.gitignore', 'ignored.txt', 'dump.csv', 'café.txt']) unlinkSync(path.join(dir, f));
     });
 
     it('belong to the branch that is checked out', async () => {
@@ -85,8 +101,16 @@ describe('against a real repository', () => {
       expect(await isCheckedOut(dir, 'main')).toBe(false);
     });
 
-    it('lists edited and new files, not ignored ones', async () => {
-      expect((await uncommittedPaths(dir)).sort()).toEqual(['.gitignore', 'a.txt', 'new.txt']);
+    it('lists edited and new files, not ignored ones, and leaves out new files over 1 MB', async () => {
+      const { paths, skipped } = await uncommittedPaths(dir);
+      expect(paths.sort()).toEqual(['.gitignore', 'a.txt', 'café.txt', 'new.txt']);
+      expect(skipped).toEqual(['dump.csv']);
+    });
+
+    it('keeps non-ASCII file names readable', async () => {
+      const files = parsePatch(await diff(dir, { ...opts, worktree: true }));
+      expect(files.map((f) => f.path)).toContain('café.txt');
+      expect(files.map((f) => f.path)).not.toContain('dump.csv');
     });
 
     it('leaves them out unless asked', async () => {

@@ -53,13 +53,24 @@ export async function guessBase(root: string): Promise<string | undefined> {
   return BASE_GUESSES[found.indexOf(true)];
 }
 
-/** Local and remote branches, most recently committed first. */
-export async function listBranches(root: string): Promise<string[]> {
+/**
+ * Local and remote branches, most recently committed first, plus the remote ones that only
+ * mirror a local branch of the same name (origin/x next to x).
+ */
+export async function listBranches(root: string): Promise<{ branches: string[]; remoteCopies: string[] }> {
   const out = await git(
-    ['for-each-ref', '--sort=-committerdate', '--format=%(refname:short)', 'refs/heads', 'refs/remotes'],
+    ['for-each-ref', '--sort=-committerdate', '--format=%(refname)', 'refs/heads', 'refs/remotes'],
     root,
   );
-  return out.split('\n').filter((b) => b && !b.endsWith('/HEAD'));
+  const refs = out.split('\n').filter((r) => r && !r.endsWith('/HEAD'));
+  const locals = new Set(refs.filter((r) => r.startsWith('refs/heads/')).map((r) => r.slice('refs/heads/'.length)));
+  const branches = refs.map((r) => r.replace(/^refs\/(heads|remotes)\//, ''));
+  // A remote branch is "<remote>/<name>"; it's a copy when a local <name> exists.
+  const remoteCopies = refs
+    .filter((r) => r.startsWith('refs/remotes/'))
+    .map((r) => r.slice('refs/remotes/'.length))
+    .filter((b) => locals.has(b.slice(b.indexOf('/') + 1)));
+  return { branches, remoteCopies };
 }
 
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
@@ -95,19 +106,37 @@ export async function isCheckedOut(root: string, head: string): Promise<boolean>
   return head === 'HEAD' || head === (await currentBranch(root));
 }
 
-/** New files git doesn't track yet (and doesn't ignore). A nested repo shows up as "dir/": skipped. */
-async function untrackedFiles(root: string): Promise<string[]> {
+/** At most this many new files are shown, so a missing .gitignore can't flood the page. */
+const MAX_UNTRACKED = 300;
+/** A new file bigger than this is likely a dump or a log, not code to review. */
+const MAX_UNTRACKED_BYTES = 1024 * 1024;
+
+/**
+ * New files git doesn't track yet (and doesn't ignore): those to show as added, and those left out
+ * for size or count. A nested repo shows up as "dir/" and is skipped altogether.
+ */
+async function untrackedFiles(root: string): Promise<{ shown: string[]; skipped: string[] }> {
   const out = await git(['ls-files', '--others', '--exclude-standard', '-z'], root);
-  return out.split('\0').filter((f) => f && !f.endsWith('/'));
+  const files = out.split('\0').filter((f) => f && !f.endsWith('/'));
+  const sizes = await mapLimit(files, 16, (f) =>
+    stat(path.join(root, f)).then(
+      (s) => s.size,
+      () => 0,
+    ),
+  );
+  const shown: string[] = [];
+  const skipped: string[] = [];
+  files.forEach((f, i) => (shown.length < MAX_UNTRACKED && sizes[i]! <= MAX_UNTRACKED_BYTES ? shown : skipped).push(f));
+  return { shown, skipped };
 }
 
-/** Paths with changes not yet committed: edited, staged, deleted or new. */
-export async function uncommittedPaths(root: string): Promise<string[]> {
+/** Paths with changes not yet committed (edited, staged, deleted or new), and new files left out. */
+export async function uncommittedPaths(root: string): Promise<{ paths: string[]; skipped: string[] }> {
   const [changed, untracked] = await Promise.all([
     git(['diff', '--name-only', '-z', 'HEAD', '--'], root),
     untrackedFiles(root),
   ]);
-  return [...changed.split('\0').filter(Boolean), ...untracked];
+  return { paths: [...changed.split('\0').filter(Boolean), ...untracked.shown], skipped: untracked.skipped };
 }
 
 export interface DiffOptions {
@@ -120,18 +149,17 @@ export interface DiffOptions {
   worktree?: boolean;
 }
 
-/** At most this many untracked files are shown, so a missing .gitignore can't flood the page. */
-export const MAX_UNTRACKED = 300;
-
 export async function diff(root: string, o: DiffOptions): Promise<string> {
-  const args = ['diff', '--no-color', '--no-ext-diff', '-M', `-U${o.context}`];
+  // quotePath=false: git otherwise writes "café" as "caf\303\251", which the parser can't read back.
+  const args = ['-c', 'core.quotePath=false', 'diff', '--no-color', '--no-ext-diff', '-M', `-U${o.context}`];
   if (o.ignoreWhitespace) args.push('-w');
   if (!o.worktree) return git([...args, `${o.base}${o.mode === 'tips' ? '..' : '...'}${o.head}`, '--'], root);
   // `--merge-base` compares from where the branch split off, like `base...head`, but to the files on disk.
-  const tracked = git([...args, ...(o.mode === 'tips' ? [] : ['--merge-base']), o.base, '--'], root);
-  const untracked = (await untrackedFiles(root)).slice(0, MAX_UNTRACKED);
-  const added = await mapLimit(untracked, 8, (file) => diffNew(root, args, file));
-  return [await tracked, ...added].join('');
+  const [tracked, added] = await Promise.all([
+    git([...args, ...(o.mode === 'tips' ? [] : ['--merge-base']), o.base, '--'], root),
+    untrackedFiles(root).then(({ shown }) => mapLimit(shown, 8, (file) => diffNew(root, args, file))),
+  ]);
+  return [tracked, ...added].join('');
 }
 
 /** An untracked file as an added file. `--no-index` exits with 1 when the files differ, which they always do. */

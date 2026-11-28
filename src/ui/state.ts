@@ -45,18 +45,47 @@ interface Prefs {
 // Page settings stay in the browser. Kept from the tool's first name so saved settings still load.
 const STORAGE_PREFIX = 'bdiff:';
 
+/** A saved value, or null when it's missing or not valid JSON (edited by hand, or from an old version). */
+function readJson<T>(key: string): T | null {
+  try {
+    return JSON.parse(localStorage.getItem(key) ?? 'null') as T | null;
+  } catch {
+    return null;
+  }
+}
+
+/** Only the saved settings this version understands, so a stale value can't leave a menu blank. */
+function validPrefs(saved: Partial<Prefs>): Partial<Prefs> {
+  const ok: Partial<Prefs> = {};
+  if (saved.view === 'unified' || saved.view === 'split') ok.view = saved.view;
+  if (saved.ctx === '3' || saved.ctx === '10' || saved.ctx === 'full') ok.ctx = saved.ctx;
+  if (saved.mode === 'pr' || saved.mode === 'tips') ok.mode = saved.mode;
+  if (typeof saved.ws === 'boolean') ok.ws = saved.ws;
+  if (typeof saved.uncommitted === 'boolean') ok.uncommitted = saved.uncommitted;
+  return ok;
+}
+
 export const prefs: Prefs = {
   view: 'unified',
   ctx: '3',
   mode: 'pr',
   ws: false,
   uncommitted: true,
-  ...(JSON.parse(localStorage.getItem(STORAGE_PREFIX + 'prefs') ?? '{}') as Partial<Prefs>),
+  ...validPrefs(readJson<Partial<Prefs>>(STORAGE_PREFIX + 'prefs') ?? {}),
 };
 export const savePrefs = (): void => localStorage.setItem(STORAGE_PREFIX + 'prefs', JSON.stringify(prefs));
 
 export const state = {
-  meta: { app: 'margin', repo: '', root: '', base: '', head: '', branches: [], record: false } as Meta,
+  meta: {
+    app: 'margin',
+    repo: '',
+    root: '',
+    base: '',
+    head: '',
+    branches: [],
+    remoteCopies: [],
+    record: false,
+  } as Meta,
   base: '',
   head: '',
   /** The pair currently on screen, so a reload of the same pair can keep what was collapsed. */
@@ -123,9 +152,8 @@ function apply(review: Review | null): void {
 /** Reviews saved in the browser before they moved to disk: picked up once, then saved to disk. */
 function takeBrowserReview(): Review | null {
   const key = `${STORAGE_PREFIX}${state.meta.root}:${pairName()}`;
-  const old = localStorage.getItem(key);
-  if (!old) return null;
-  const r = JSON.parse(old) as Partial<Review>;
+  const r = readJson<Partial<Review>>(key);
+  if (!r) return null;
   return { viewed: r.viewed ?? [], notes: r.notes ?? [], summary: r.summary ?? '' };
 }
 

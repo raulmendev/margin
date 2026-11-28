@@ -22,5 +22,6 @@ export function toast(message: string): void {
   t.textContent = message;
   t.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove('show'), 1800);
+  // Long enough to read: about 60ms a character, never under 1.8s.
+  toastTimer = setTimeout(() => t.classList.remove('show'), Math.max(1800, message.length * 60));
 }

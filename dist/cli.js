@@ -52,10 +52,14 @@ async function guessBase(root2) {
 }
 async function listBranches(root2) {
   const out = await git(
-    ["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/heads", "refs/remotes"],
+    ["for-each-ref", "--sort=-committerdate", "--format=%(refname)", "refs/heads", "refs/remotes"],
     root2
   );
-  return out.split("\n").filter((b) => b && !b.endsWith("/HEAD"));
+  const refs = out.split("\n").filter((r) => r && !r.endsWith("/HEAD"));
+  const locals = new Set(refs.filter((r) => r.startsWith("refs/heads/")).map((r) => r.slice("refs/heads/".length)));
+  const branches = refs.map((r) => r.replace(/^refs\/(heads|remotes)\//, ""));
+  const remoteCopies = refs.filter((r) => r.startsWith("refs/remotes/")).map((r) => r.slice("refs/remotes/".length)).filter((b) => locals.has(b.slice(b.indexOf("/") + 1)));
+  return { branches, remoteCopies };
 }
 var MAX_FILE_BYTES = 8 * 1024 * 1024;
 function fileAt(root2, ref, filePath) {
@@ -82,26 +86,40 @@ async function fileOnDisk(root2, filePath) {
 async function isCheckedOut(root2, head2) {
   return head2 === "HEAD" || head2 === await currentBranch(root2);
 }
+var MAX_UNTRACKED = 300;
+var MAX_UNTRACKED_BYTES = 1024 * 1024;
 async function untrackedFiles(root2) {
   const out = await git(["ls-files", "--others", "--exclude-standard", "-z"], root2);
-  return out.split("\0").filter((f) => f && !f.endsWith("/"));
+  const files = out.split("\0").filter((f) => f && !f.endsWith("/"));
+  const sizes = await mapLimit(
+    files,
+    16,
+    (f) => stat(path.join(root2, f)).then(
+      (s) => s.size,
+      () => 0
+    )
+  );
+  const shown = [];
+  const skipped = [];
+  files.forEach((f, i) => (shown.length < MAX_UNTRACKED && sizes[i] <= MAX_UNTRACKED_BYTES ? shown : skipped).push(f));
+  return { shown, skipped };
 }
 async function uncommittedPaths(root2) {
   const [changed, untracked] = await Promise.all([
     git(["diff", "--name-only", "-z", "HEAD", "--"], root2),
     untrackedFiles(root2)
   ]);
-  return [...changed.split("\0").filter(Boolean), ...untracked];
+  return { paths: [...changed.split("\0").filter(Boolean), ...untracked.shown], skipped: untracked.skipped };
 }
-var MAX_UNTRACKED = 300;
 async function diff(root2, o) {
-  const args = ["diff", "--no-color", "--no-ext-diff", "-M", `-U${o.context}`];
+  const args = ["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "-M", `-U${o.context}`];
   if (o.ignoreWhitespace) args.push("-w");
   if (!o.worktree) return git([...args, `${o.base}${o.mode === "tips" ? ".." : "..."}${o.head}`, "--"], root2);
-  const tracked = git([...args, ...o.mode === "tips" ? [] : ["--merge-base"], o.base, "--"], root2);
-  const untracked = (await untrackedFiles(root2)).slice(0, MAX_UNTRACKED);
-  const added = await mapLimit(untracked, 8, (file) => diffNew(root2, args, file));
-  return [await tracked, ...added].join("");
+  const [tracked, added] = await Promise.all([
+    git([...args, ...o.mode === "tips" ? [] : ["--merge-base"], o.base, "--"], root2),
+    untrackedFiles(root2).then(({ shown }) => mapLimit(shown, 8, (file) => diffNew(root2, args, file)))
+  ]);
+  return [tracked, ...added].join("");
 }
 function diffNew(root2, args, file) {
   return new Promise((resolve, reject) => {
@@ -649,7 +667,7 @@ function createHandler(config) {
       root: root2,
       base: config.base,
       head: config.head,
-      branches: await listBranches(root2),
+      ...await listBranches(root2),
       record: config.record
     });
   }
@@ -688,14 +706,17 @@ function createHandler(config) {
     const url = new URL(req.url ?? "/", "http://localhost");
     if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host ?? ""))
       return send(res, 403, "forbidden", "text/plain");
+    const origin = req.headers.origin;
+    if (req.method !== "GET" && origin !== void 0 && origin !== `http://${req.headers.host}`)
+      return send(res, 403, "forbidden", "text/plain");
     try {
       if (url.pathname === "/api/meta") return await meta(res);
       if (url.pathname === "/api/diff") return await diffRoute(url, res);
       if (url.pathname === "/api/review") return await reviewRoute(req, url, res);
       if (url.pathname === "/api/uncommitted") {
         const head2 = url.searchParams.get("head") ?? "";
-        if (!await isCheckedOut(root2, head2)) return send(res, 200, { paths: null });
-        return send(res, 200, { paths: await uncommittedPaths(root2) });
+        if (!await isCheckedOut(root2, head2)) return send(res, 200, { paths: null, skipped: [] });
+        return send(res, 200, await uncommittedPaths(root2));
       }
       if (url.pathname === "/api/file") {
         const ref = url.searchParams.get("ref");

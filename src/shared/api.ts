@@ -8,6 +8,8 @@ export interface Meta {
   base: string;
   head: string;
   branches: string[];
+  /** Remote branches that mirror a local one (origin/x next to x): left out of the branch picker. */
+  remoteCopies: string[];
   /** Started with --record: the page logs usage for `margin report`. */
   record: boolean;
 }
@@ -21,6 +23,8 @@ export interface ReportResult {
 /** GET /api/uncommitted: paths with uncommitted changes, or null when `head` isn't checked out here. */
 export interface Uncommitted {
   paths: string[] | null;
+  /** New files left out of the diff: over 1 MB, or past the first 300. */
+  skipped: string[];
 }
 
 export interface ApiError {
