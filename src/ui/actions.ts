@@ -21,8 +21,29 @@ import {
 } from './state.ts';
 import { renderTree, updateProgress, updateTreeItem } from './tree.ts';
 
+/** Same branch on both sides (e.g. you're on main): ask which branch to review instead of showing nothing. */
+function showBranchPicker(): void {
+  // Skip a remote branch when its local copy is already listed (origin/x next to x).
+  const all = new Set(state.meta.branches);
+  const recent = state.meta.branches
+    .filter((b) => b !== state.base && !all.has(b.slice(b.indexOf('/') + 1)))
+    .slice(0, 12);
+  $('#files').innerHTML = `<div class="empty-state picker">
+      <p>You're on <b>${esc(state.base)}</b>. Which branch do you want to review?</p>
+      <div class="picker-list">${recent.map((b) => `<button data-branch="${esc(b)}">${esc(b)}</button>`).join('')}</div>
+      <p class="hint">Or type any branch in <b>Compare</b> above.</p>
+    </div>`;
+  state.files = [];
+  state.loadedPair = null;
+  renderTree();
+  updateProgress();
+  $<HTMLInputElement>('#head').focus();
+}
+
 export async function loadDiff(): Promise<void> {
   const main = $('#files');
+  history.replaceState(null, '', `?${new URLSearchParams({ base: state.base, head: state.head })}`);
+  if (state.base === state.head) return showBranchPicker();
   main.innerHTML = '<p class="empty-state">Loading…</p>';
   const params = new URLSearchParams({
     base: state.base,
@@ -31,7 +52,6 @@ export async function loadDiff(): Promise<void> {
     mode: prefs.mode,
     ws: prefs.ws ? '1' : '0',
   });
-  history.replaceState(null, '', `?${new URLSearchParams({ base: state.base, head: state.head })}`);
   document.title = `Margin · ${state.head} vs ${state.base}`;
 
   const res = await fetch(`/api/diff?${params}`);
@@ -49,7 +69,7 @@ export async function loadDiff(): Promise<void> {
   const keepCollapsed =
     state.loadedPair === pairName() ? new Set(state.files.filter((f) => f.collapsed).map((f) => f.path)) : null;
   const files = parsePatch(await res.text());
-  loadReview();
+  await loadReview();
   state.files = files.map((f) => toView(f, keepCollapsed ? keepCollapsed.has(f.path) : isViewed(f) || f.big));
   state.loadedPair = pairName();
   state.current = -1;

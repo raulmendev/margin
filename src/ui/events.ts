@@ -17,20 +17,22 @@ import {
 } from './notes.ts';
 import { renderBody, setAllCollapsed, setCollapsed } from './render.ts';
 import { runSearch, searchActive, stepMatch } from './search.ts';
-import { fileKey, fileOf, isViewed, prefs, savePrefs, saveReview, state, type View } from './state.ts';
+import { fileKey, fileOf, isViewed, prefs, savePrefs, saveReview, state, type View, whenSaveFails } from './state.ts';
 import { applyFilter } from './tree.ts';
 
 const input = (sel: string): HTMLInputElement => $<HTMLInputElement>(sel);
 
+/** Load whatever is in the Compare / Base boxes, if it changed. */
+function onRefChange(): void {
+  const base = input('#base').value.trim();
+  const head = input('#head').value.trim();
+  if (!base || !head || (base === state.base && head === state.head)) return;
+  state.base = base;
+  state.head = head;
+  void loadDiff();
+}
+
 function bindToolbar(): void {
-  const onRefChange = (): void => {
-    const base = input('#base').value.trim();
-    const head = input('#head').value.trim();
-    if (!base || !head || (base === state.base && head === state.head)) return;
-    state.base = base;
-    state.head = head;
-    void loadDiff();
-  };
   input('#base').addEventListener('change', onRefChange);
   input('#head').addEventListener('change', onRefChange);
   $('#swap').addEventListener('click', () => {
@@ -113,6 +115,12 @@ function bindFiles(): void {
 
   main.addEventListener('click', (e) => {
     const target = e.target as Element;
+    const picked = target.closest<HTMLElement>('[data-branch]')?.dataset['branch'];
+    if (picked) {
+      input('#head').value = picked;
+      onRefChange();
+      return;
+    }
     if (!target.closest('.file')) return;
     const f = fileOf(target);
     const num = target.closest<HTMLElement>('td.num[data-k]');
@@ -190,9 +198,10 @@ function bindDialogs(): void {
   const summary = $<HTMLTextAreaElement>('#summary');
   $('#notesBtn').addEventListener('click', openNotesDialog);
   $('#helpBtn').addEventListener('click', () => $<HTMLDialogElement>('#helpDialog').showModal());
+  const saveSummary = debounce(saveReview, 400);
   summary.addEventListener('input', () => {
     state.summary = summary.value;
-    saveReview();
+    saveSummary();
     markdownOut.value = buildMarkdown();
   });
   $('#copyMd').addEventListener('click', () => {
@@ -255,6 +264,7 @@ function bindKeyboard(): void {
 }
 
 export function bindEvents(): void {
+  whenSaveFails(() => toast("Couldn't save notes — is margin still running?"));
   bindToolbar();
   bindSidebar();
   bindFiles();

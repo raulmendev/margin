@@ -365,6 +365,25 @@ kbd {
   min-width: 0;
   outline: none;
 }
+.picker p {
+  margin: 0 0 14px;
+}
+.picker .hint {
+  margin-top: 16px;
+  font-size: 13px;
+}
+.picker-list {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  max-width: 760px;
+  margin: 0 auto;
+}
+.picker-list button {
+  font: 12.5px var(--mono);
+  padding: 6px 12px;
+}
 .empty-state {
   color: var(--muted);
   text-align: center;

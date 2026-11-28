@@ -4,19 +4,28 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import http from 'node:http';
-import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
+import type { Meta } from '../shared/api.ts';
 import { currentBranch, guessBase, isValidRef, repoRoot } from './git.ts';
+import { prRefs } from './pr.ts';
+import { reviewsDir } from './reviews.ts';
 import { createHandler } from './routes.ts';
 
-const USAGE = `Usage: margin [-C <repo>] [base] [head]
+const USAGE = `Usage:
+  margin [base] [head]        compare two branches (default: your branch vs main/master)
+  margin pr <number|url>      review a GitHub pull request (needs the gh CLI)
 
-  base      branch, tag or commit to compare against (default: main or master)
-  head      branch to review (default: the current branch)
-  -C, --repo <path>   run against the repo at <path> instead of the current folder
-  -h, --help          show this help`;
+Options:
+  -C, --repo <path>   use the repo at <path> instead of the current folder
+  -p, --port <n>      first port to try (default ${process.env['MARGIN_PORT'] ?? 4747})
+  -h, --help          show this help
+
+Running margin again for the same repo reuses the open server and just opens a tab.`;
+
+const FIRST_PORT = 4747;
+const PORTS_TO_TRY = 20;
 
 function fail(message: string): never {
   console.error(`margin: ${message}`);
@@ -27,7 +36,11 @@ function readArgs() {
   try {
     return parseArgs({
       allowPositionals: true,
-      options: { repo: { type: 'string', short: 'C' }, help: { type: 'boolean', short: 'h' } },
+      options: {
+        repo: { type: 'string', short: 'C' },
+        port: { type: 'string', short: 'p' },
+        help: { type: 'boolean', short: 'h' },
+      },
     });
   } catch (e) {
     return fail(`${e instanceof Error ? e.message : e}\n\n${USAGE}`);
@@ -40,6 +53,42 @@ function openBrowser(url: string): void {
   execFile(opener, [url], () => {});
 }
 
+/** What is listening on a port: a Margin server (and for which repo), something else, or nothing. */
+async function probe(port: number): Promise<Meta | 'other' | 'free'> {
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/api/meta`, { signal: AbortSignal.timeout(800) });
+    const meta = (await res.json()) as Partial<Meta>;
+    return meta.app === 'margin' ? (meta as Meta) : 'other';
+  } catch (e) {
+    const code = (e as { cause?: { code?: string } }).cause?.code;
+    return code === 'ECONNREFUSED' ? 'free' : 'other';
+  }
+}
+
+function listen(server: http.Server, port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    server.once('error', () => resolve(false));
+    server.listen(port, '127.0.0.1', () => resolve(true));
+  });
+}
+
+async function resolveRefs(
+  root: string,
+  positionals: string[],
+): Promise<{ base: string; head: string; title?: string }> {
+  if (positionals[0] === 'pr') {
+    const pr = positionals[1] ?? fail('usage: margin pr <number|url>');
+    console.log(`margin: fetching pull request ${pr}…`);
+    return prRefs(root, pr).catch((e: Error) => fail(e.message));
+  }
+  const [argBase, argHead] = positionals;
+  const [base, head] = await Promise.all([argBase ?? guessBase(root), argHead ?? currentBranch(root)]);
+  for (const ref of [base, head]) {
+    if (!(await isValidRef(ref, root))) fail(`unknown branch or commit "${ref ?? '(none)'}"`);
+  }
+  return { base: base!, head };
+}
+
 const { values, positionals } = readArgs();
 if (values.help) {
   console.log(USAGE);
@@ -50,16 +99,26 @@ if (values.help) {
 const cwd = values.repo ? path.resolve(values.repo.replace(/^~(?=$|\/)/, os.homedir())) : process.cwd();
 if (!existsSync(cwd)) fail(`no such folder: ${cwd}`);
 const root = (await repoRoot(cwd)) ?? fail(`not a git repository: ${cwd}`);
+const { base, head, title } = await resolveRefs(root, positionals);
+const query = `?${new URLSearchParams({ base, head })}`;
+const label = `${title ? `"${title}" — ` : ''}${base}...${head} in ${path.basename(root)}`;
 
-const [argBase, argHead] = positionals;
-const [base, head] = await Promise.all([argBase ?? guessBase(root), argHead ?? currentBranch(root)]);
-for (const ref of [base, head]) {
-  if (!(await isValidRef(ref, root))) fail(`unknown ref "${ref ?? '(none)'}"`);
+// One server per repo on a stable port, so saved page settings carry over and re-running reuses it.
+const firstPort = Number(values.port ?? process.env['MARGIN_PORT']) || FIRST_PORT;
+const server = http.createServer(createHandler({ root, reviewsDir: await reviewsDir(root), base, head }));
+for (let port = firstPort; port < firstPort + PORTS_TO_TRY; port++) {
+  const found = await probe(port);
+  if (typeof found === 'object' && found.root === root) {
+    const url = `http://127.0.0.1:${port}/${query}`;
+    console.log(`margin: already running for ${path.basename(root)}; opening ${label} → ${url}`);
+    openBrowser(url);
+    process.exit(0);
+  }
+  if (found === 'free' && (await listen(server, port))) {
+    const url = `http://127.0.0.1:${port}/${query}`;
+    console.log(`margin: ${label} → ${url}  (Ctrl+C to stop)`);
+    openBrowser(url);
+    break;
+  }
 }
-
-const server = http.createServer(createHandler({ root, base: base!, head }));
-server.listen(Number(process.env['MARGIN_PORT']) || 0, '127.0.0.1', () => {
-  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
-  console.log(`margin: ${base}...${head} in ${path.basename(root)} → ${url}  (Ctrl+C to stop)`);
-  openBrowser(url);
-});
+if (!server.listening) fail(`no free port between ${firstPort} and ${firstPort + PORTS_TO_TRY - 1}`);

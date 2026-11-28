@@ -1,6 +1,8 @@
 // Shapes exchanged between the local server and the page.
 
 export interface Meta {
+  /** Identifies a Margin server, so a second `margin` run can find and reuse it. */
+  app: 'margin';
   repo: string;
   root: string;
   base: string;
@@ -14,3 +16,24 @@ export interface ApiError {
 
 /** 'pr' compares from where the branch split off (base...head); 'tips' compares the two tips (base..head). */
 export type CompareMode = 'pr' | 'tips';
+
+export type NoteSide = 'old' | 'new' | 'file';
+
+export interface Note {
+  id: string;
+  /** Line key (`${path}|${side}|${line}`) or `${path}|file|0` for a note on the whole file. */
+  key: string;
+  path: string;
+  side: NoteSide;
+  line: number;
+  snippet: string;
+  text: string;
+  created: number;
+}
+
+/** What is saved per branch pair, on disk in the repo's .git folder. */
+export interface Review {
+  viewed: string[];
+  notes: Note[];
+  summary: string;
+}

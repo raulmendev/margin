@@ -1,32 +1,39 @@
 import { readFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
-import { build } from 'esbuild';
-import type { ApiError, Meta } from '../shared/api.ts';
+import type { ApiError, Meta, Review } from '../shared/api.ts';
 import { diff, isValidRef, listBranches } from './git.ts';
+import { MAX_REVIEW_BYTES, parseReview, readReview, writeReview } from './reviews.ts';
 
-const projectDir = path.resolve(import.meta.dirname, '../..');
+// Installed, this file is bundled into dist/cli.js next to a prebuilt dist/app.js.
+// In development it runs from src/server, and the page script is bundled on each request.
+const bundled = path.basename(import.meta.dirname) === 'dist';
+const projectDir = path.resolve(import.meta.dirname, bundled ? '..' : '../..');
 const publicDir = path.join(projectDir, 'public');
-const clientEntry = path.join(projectDir, 'src/ui/main.ts');
 const STATIC: Record<string, string> = { '/': 'index.html', '/style.css': 'style.css' };
 const TYPES: Record<string, string> = { '.html': 'text/html', '.css': 'text/css' };
 const MAX_CONTEXT = 100_000;
 
 export interface AppConfig {
   root: string;
+  reviewsDir: string;
   base: string;
   head: string;
 }
 
-function send(res: ServerResponse, status: number, body: string | Meta | ApiError, type = 'application/json'): void {
+type Body = string | Meta | Review | ApiError | null;
+
+function send(res: ServerResponse, status: number, body: Body, type = 'application/json'): void {
   res.writeHead(status, { 'content-type': `${type}; charset=utf-8`, 'cache-control': 'no-store' });
-  res.end(typeof body === 'string' ? body : JSON.stringify(body));
+  if (status === 204) res.end();
+  else res.end(typeof body === 'string' ? body : JSON.stringify(body));
 }
 
-/** The page script, bundled from src/ui on each request so edits show up on refresh. */
-async function bundleClient(): Promise<string> {
+async function clientScript(): Promise<string> {
+  if (bundled) return readFile(path.join(projectDir, 'dist/app.js'), 'utf8');
+  const { build } = await import('esbuild'); // a dev dependency: never loaded once installed
   const result = await build({
-    entryPoints: [clientEntry],
+    entryPoints: [path.join(projectDir, 'src/ui/main.ts')],
     bundle: true,
     format: 'esm',
     target: 'es2023',
@@ -37,11 +44,23 @@ async function bundleClient(): Promise<string> {
   return result.outputFiles[0]!.text;
 }
 
+async function readBody(req: IncomingMessage): Promise<string> {
+  let size = 0;
+  const chunks: Buffer[] = [];
+  for await (const chunk of req as AsyncIterable<Buffer>) {
+    size += chunk.length;
+    if (size > MAX_REVIEW_BYTES) throw new Error('review too large');
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
 export function createHandler(config: AppConfig) {
-  const { root } = config;
+  const { root, reviewsDir } = config;
 
   async function meta(res: ServerResponse): Promise<void> {
     send(res, 200, {
+      app: 'margin',
       repo: path.basename(root),
       root,
       base: config.base,
@@ -67,12 +86,32 @@ export function createHandler(config: AppConfig) {
     send(res, 200, patch, 'text/plain');
   }
 
+  async function reviewRoute(req: IncomingMessage, url: URL, res: ServerResponse): Promise<void> {
+    const pair = url.searchParams.get('pair');
+    if (!pair) return send(res, 400, { error: 'missing pair' });
+    if (req.method === 'GET') return send(res, 200, await readReview(reviewsDir, pair));
+    if (req.method !== 'PUT') return send(res, 405, { error: 'method not allowed' });
+    let review: Review;
+    try {
+      review = parseReview(await readBody(req));
+    } catch (e) {
+      return send(res, 400, { error: e instanceof Error ? e.message : String(e) });
+    }
+    await writeReview(reviewsDir, pair, review);
+    send(res, 204, null);
+  }
+
   return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const url = new URL(req.url ?? '/', 'http://localhost');
+    // Only answer requests addressed to this machine by name or IP. Blocks DNS-rebinding pages
+    // from reading diffs or writing notes through the user's browser.
+    if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host ?? ''))
+      return send(res, 403, 'forbidden', 'text/plain');
     try {
       if (url.pathname === '/api/meta') return await meta(res);
       if (url.pathname === '/api/diff') return await diffRoute(url, res);
-      if (url.pathname === '/app.js') return send(res, 200, await bundleClient(), 'text/javascript');
+      if (url.pathname === '/api/review') return await reviewRoute(req, url, res);
+      if (url.pathname === '/app.js') return send(res, 200, await clientScript(), 'text/javascript');
       const file = STATIC[url.pathname];
       if (!file) return send(res, 404, 'not found', 'text/plain');
       send(res, 200, await readFile(path.join(publicDir, file), 'utf8'), TYPES[path.extname(file)]);

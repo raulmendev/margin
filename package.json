@@ -1,29 +1,37 @@
 {
   "name": "margin",
   "version": "0.1.0",
-  "description": "Compare two git branches in the browser, with notes you can share.",
+  "description": "Compare git branches in the browser and leave review notes in the margin.",
   "type": "module",
   "bin": {
-    "margin": "./src/server/cli.ts"
+    "margin": "./dist/cli.js"
   },
   "engines": {
-    "node": ">=22.18"
+    "node": ">=20.11"
   },
   "license": "MIT",
-  "dependencies": {
-    "esbuild": "^0.28.2"
-  },
   "devDependencies": {
     "@types/node": "^26.6.11",
+    "esbuild": "^0.28.2",
     "prettier": "^3.10.1",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   },
   "scripts": {
-    "start": "node src/server/cli.ts",
+    "dev": "node src/server/cli.ts",
+    "build": "node scripts/build.ts",
+    "prepare": "npm run build",
     "test": "vitest run",
     "typecheck": "tsc",
     "format": "prettier --write .",
     "check": "npm run typecheck && npm test && prettier --check ."
+  },
+  "files": [
+    "dist",
+    "public"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+ssh://git@github.com/raulmendev/margin.git"
   }
 }
