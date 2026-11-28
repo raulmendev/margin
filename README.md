@@ -1,6 +1,6 @@
 # Margin
 
-Compare two git branches in your browser, and leave notes in the margin for whoever reads them next. No dependencies, nothing leaves your machine.
+Compare two git branches in your browser, and leave notes in the margin for whoever reads them next. Everything runs locally: nothing leaves your machine.
 
 ```bash
 margin                      # current branch vs main (or master)
@@ -14,6 +14,7 @@ It starts a local server on 127.0.0.1, opens your browser, and stops with Ctrl+C
 ## Install
 
 ```bash
+git clone git@github.com:raulmendev/margin.git
 cd margin && npm install && npm link    # puts `margin` on your PATH
 ```
 
