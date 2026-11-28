@@ -31,7 +31,7 @@ function send(res: ServerResponse, status: number, body: Body, type = 'applicati
 
 async function clientScript(): Promise<string> {
   if (bundled) return readFile(path.join(projectDir, 'dist/app.js'), 'utf8');
-  const { build } = await import('esbuild'); // a dev dependency: never loaded once installed
+  const { build } = await import('esbuild'); // only in development: installed, dist/app.js is served instead
   const result = await build({
     entryPoints: [path.join(projectDir, 'src/ui/main.ts')],
     bundle: true,

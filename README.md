@@ -59,8 +59,8 @@ npm run build                        # what `npm i -g` runs: plain JS in dist/
 ```
 
 Plain TypeScript, no framework. In development Node runs the server's `.ts` files directly and the
-page script is bundled with esbuild on each request. Installed, both come prebuilt from `dist/`, with
-no runtime dependencies.
+page script is bundled with esbuild on each request. Installed, both come prebuilt from `dist/`
+(esbuild is a dependency only because `npm i -g` from git needs it to run that build).
 
 ```
 src/
