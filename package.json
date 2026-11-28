@@ -12,6 +12,7 @@
   "license": "MIT",
   "devDependencies": {
     "@types/node": "^26.6.11",
+    "esbuild": "^0.28.2",
     "prettier": "^3.10.1",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
@@ -19,11 +20,10 @@
   "scripts": {
     "dev": "node src/server/cli.ts",
     "build": "node scripts/build.ts",
-    "prepare": "npm run build",
     "test": "vitest run",
     "typecheck": "tsc",
     "format": "prettier --write .",
-    "check": "npm run typecheck && npm test && prettier --check ."
+    "check": "npm run typecheck && npm test && prettier --check . && node scripts/build.ts --check"
   },
   "files": [
     "dist",
@@ -32,8 +32,5 @@
   "repository": {
     "type": "git",
     "url": "git+ssh://git@github.com/raulmendev/margin.git"
-  },
-  "dependencies": {
-    "esbuild": "^0.28.2"
   }
 }

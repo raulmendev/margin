@@ -54,13 +54,13 @@ names, so your notes stay with the PR as it gets new commits.
 ```bash
 git clone git@github.com:raulmendev/margin.git && cd margin && npm install
 npm run dev -- -C ~/code/some-repo   # runs from src/: edit, then refresh the page
-npm run check                        # type-check, tests, formatting
-npm run build                        # what `npm i -g` runs: plain JS in dist/
+npm run build                        # rebuild dist/ — commit it with your change
+npm run check                        # type-check, tests, formatting, dist/ up to date
 ```
 
 Plain TypeScript, no framework. In development Node runs the server's `.ts` files directly and the
-page script is bundled with esbuild on each request. Installed, both come prebuilt from `dist/`
-(esbuild is a dependency only because `npm i -g` from git needs it to run that build).
+page script is bundled with esbuild on each request. Installed, both come prebuilt from `dist/`,
+which is committed so that installing needs no build step and no dependencies.
 
 ```
 src/
