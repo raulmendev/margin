@@ -2,7 +2,7 @@
 
 import { type ExpandDirection, expandGap } from '../diff/expand.ts';
 import { prepareFile } from '../diff/prepare.ts';
-import { loadDiff, redraw, setView, setViewed } from './actions.ts';
+import { loadDiff, redraw, setView, setViewed, syncViewButtons } from './actions.ts';
 import { $, $$, debounce, toast } from './dom.ts';
 import { markMatches } from './highlights.ts';
 import { goToFile, stepFile, trackCurrent } from './navigation.ts';
@@ -61,6 +61,7 @@ function bindToolbar(): void {
       apply(el);
       track('setting', { name: sel.slice(1), value: el.type === 'checkbox' ? el.checked : el.value });
       savePrefs();
+      syncViewButtons();
       void loadDiff();
     });
   reloadOn('#ctx', (el) => (prefs.ctx = el.value));

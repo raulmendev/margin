@@ -95,8 +95,18 @@ export function redraw(): void {
   runSearch(false);
 }
 
+/** Reflect settings in the View menu, and flag the View button when anything differs from the defaults. */
 export function syncViewButtons(): void {
   $$('.seg button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset['view'] === prefs.view)));
+  const changed = [
+    prefs.view === 'split' && 'split view',
+    prefs.ctx !== '3' && (prefs.ctx === 'full' ? 'full files' : `${prefs.ctx} lines of context`),
+    prefs.mode === 'tips' && 'comparing branch tips',
+    prefs.ws && 'whitespace hidden',
+  ].filter(Boolean);
+  const btn = $('#viewBtn');
+  btn.classList.toggle('changed', changed.length > 0);
+  btn.title = changed.length ? `Changed: ${changed.join(', ')}` : 'Layout, context, whitespace and more';
 }
 
 export function setView(view: View): void {

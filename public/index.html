@@ -15,7 +15,7 @@
       <div class="brand">
         <strong>Margin</strong> <span id="repo"></span>
         <button id="recording" class="recording" hidden popovertarget="recordingMenu">● Recording</button>
-        <div id="recordingMenu" popover>
+        <div id="recordingMenu" class="menu" popover>
           <p>
             Margin is recording what you click, scroll and do on this page (never code or note text), to
             <code>~/.margin/sessions</code>.
@@ -29,13 +29,23 @@
       </div>
 
       <div class="refs">
-        <label class="ref"
-          ><span>Compare</span><input id="head" list="branches" spellcheck="false" autocomplete="off"
-        /></label>
-        <span class="against">against</span>
-        <label class="ref"
-          ><span>Base</span><input id="base" list="branches" spellcheck="false" autocomplete="off"
-        /></label>
+        <input
+          id="head"
+          list="branches"
+          spellcheck="false"
+          autocomplete="off"
+          aria-label="Branch to review"
+          title="Branch to review"
+        />
+        <span class="against">vs</span>
+        <input
+          id="base"
+          list="branches"
+          spellcheck="false"
+          autocomplete="off"
+          aria-label="Base branch"
+          title="Base branch to compare against"
+        />
         <button id="swap" class="icon" title="Swap branches" aria-label="Swap branches">⇄</button>
         <datalist id="branches"></datalist>
       </div>
@@ -48,24 +58,41 @@
       </div>
 
       <div class="tools">
-        <div class="seg" role="group" aria-label="View">
-          <button data-view="unified" title="One column: removed lines then added lines">Unified</button>
-          <button data-view="split" title="Two columns: old on the left, new on the right">Split</button>
-        </div>
-        <select id="ctx" title="Unchanged lines shown around each change">
-          <option value="3">3 lines of context</option>
-          <option value="10">10 lines of context</option>
-          <option value="full">Full files</option>
-        </select>
-        <select id="mode" title="What to compare">
-          <option value="pr">Changes since branch split (like a PR)</option>
-          <option value="tips">Branch tips directly</option>
-        </select>
-        <label class="check"><input type="checkbox" id="ws" /> Hide whitespace</label>
-        <button id="collapseAll">Collapse all</button>
-        <button id="expandAll">Expand all</button>
+        <button id="viewBtn" popovertarget="viewMenu" title="Layout, context, whitespace and more">View ▾</button>
         <button id="notesBtn" class="primary">Notes <span id="notesCount" class="badge">0</span></button>
-        <button id="helpBtn" class="icon" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">?</button>
+      </div>
+
+      <!-- Settings used now and then live here, so the bar only shows what's used all the time. -->
+      <div id="viewMenu" class="menu" popover>
+        <div class="menu-row">
+          <span class="menu-label">Layout</span>
+          <div class="seg" role="group" aria-label="Layout">
+            <button data-view="unified" title="One column: removed lines then added lines">Unified</button>
+            <button data-view="split" title="Two columns: old on the left, new on the right">Split</button>
+          </div>
+        </div>
+        <label class="menu-row"
+          ><span class="menu-label">Context</span>
+          <select id="ctx" title="Unchanged lines shown around each change">
+            <option value="3">3 lines</option>
+            <option value="10">10 lines</option>
+            <option value="full">Full files</option>
+          </select></label
+        >
+        <label class="menu-row"
+          ><span class="menu-label">Compare</span>
+          <select id="mode" title="What to compare">
+            <option value="pr">Since the branch split, like a PR</option>
+            <option value="tips">Branch tips directly</option>
+          </select></label
+        >
+        <label class="menu-row check"><input type="checkbox" id="ws" /> Hide whitespace changes</label>
+        <div class="menu-row">
+          <span class="menu-label">Files</span>
+          <button id="collapseAll">Collapse all</button>
+          <button id="expandAll">Expand all</button>
+        </div>
+        <button id="helpBtn" class="menu-link" title="Keyboard shortcuts (?)">Keyboard shortcuts <kbd>?</kbd></button>
       </div>
     </header>
 

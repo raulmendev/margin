@@ -44,6 +44,7 @@ export function runSearch(jump: boolean): void {
 
 function updateCount(): void {
   const { q, matches, idx } = state.search;
+  $('.search').classList.toggle('active', q.length >= MIN_QUERY);
   $('#qcount').textContent =
     q.length < MIN_QUERY ? '' : matches.length ? `${idx + 1} / ${matches.length}` : 'No matches';
 }

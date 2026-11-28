@@ -49,7 +49,7 @@ your `origin/…` branches; nothing else Margin does changes your repo. `margin 
 - Light and dark mode follow your system.
 
 By default it shows what the branch changed since it split off, like a PR. Switch to
-"Branch tips directly" in the toolbar to compare the two branches as they are now.
+"Branch tips directly" in the **View** menu to compare the two branches as they are now.
 
 **Where notes live:** in your repo's `.git/margin/` folder, one file per branch pair. They survive
 restarts and browser changes, and git never commits them. `margin pr` uses the PR's remote branch

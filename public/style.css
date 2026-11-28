@@ -99,7 +99,7 @@ button.icon {
   min-width: 30px;
 }
 input[type='search'],
-.ref input,
+.refs input,
 textarea {
   background: var(--panel);
   border: 1px solid var(--border);
@@ -129,7 +129,7 @@ kbd {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px 18px;
+  gap: 10px 16px;
   padding: 10px 16px;
   background: var(--panel);
   border-bottom: 1px solid var(--border);
@@ -147,10 +147,9 @@ kbd {
   border-radius: 9px;
   padding: 1px 7px;
 }
-#recordingMenu {
+/* Popover menus under the toolbar. */
+.menu {
   margin: 0;
-  inset: 48px auto auto 16px;
-  width: 340px;
   padding: 12px 14px;
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -158,6 +157,55 @@ kbd {
   color: var(--text);
   box-shadow: 0 12px 40px rgb(0 0 0 / 0.2);
   font-size: 12.5px;
+}
+#recordingMenu {
+  inset: 48px auto auto 16px;
+  width: 340px;
+}
+#viewMenu {
+  inset: 48px 16px auto auto;
+  width: 360px;
+}
+.menu-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.menu-label {
+  width: 64px;
+  flex: none;
+  color: var(--muted);
+}
+.menu-row select {
+  flex: 1;
+  min-width: 0;
+}
+.menu-link {
+  width: 100%;
+  margin-top: 4px;
+  text-align: left;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  padding: 10px 0 0;
+  background: none;
+  color: var(--muted);
+}
+.menu-link:hover {
+  background: none;
+  color: var(--text);
+}
+/* "View" shows a dot when a setting differs from the defaults, so hidden settings never surprise. */
+#viewBtn.changed::after {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  vertical-align: middle;
 }
 #recordingMenu p {
   margin: 0 0 10px;
@@ -177,17 +225,8 @@ kbd {
   align-items: center;
   gap: 8px;
 }
-.ref {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.ref span {
-  color: var(--muted);
-  font-size: 12px;
-}
-.ref input {
-  width: 170px;
+.refs input {
+  width: 190px;
   font-family: var(--mono);
   font-size: 12px;
 }
@@ -213,14 +252,15 @@ kbd {
   min-width: 52px;
   text-align: right;
 }
-/* Always its own row, right-aligned, so the bar is two tidy rows instead of wrapping unevenly. */
 .tools {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-end;
   gap: 8px;
-  flex: 1 1 100%;
+  margin-left: auto;
+}
+/* Match arrows only once there's something to step through. */
+.search:not(.active) :is(#qprev, #qnext, #qcount) {
+  display: none;
 }
 .seg {
   display: inline-flex;
@@ -241,7 +281,7 @@ kbd {
   font-weight: 600;
 }
 .check {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 5px;
   cursor: pointer;
