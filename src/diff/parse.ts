@@ -93,13 +93,28 @@ export function parsePatch(text: string): DiffFile[] {
     big: file.add + file.del > BIG_LINES || BIG_FILE.test(file.path),
     hunks: file.hunks.map((hunk, hi) => ({
       ...hunk,
-      lines: hunk.lines.map((l, li): Line => {
-        const side = l.t === 'del' ? 'old' : 'new';
-        const num = (side === 'old' ? l.o : l.n)!;
-        return { ...l, id: `${i}:${hi}:${li}`, side, num, key: `${file.path}|${side}|${num}` };
-      }),
+      lines: hunk.lines.map((l, li) => indexLine(l, i, hi, li, file.path)),
     })),
   }));
+}
+
+export type RawDiffLine = Pick<Line, 't' | 'text' | 'o' | 'n' | 'noEol'>;
+
+/** Give a line its id (position in the diff) and key (side and number, stable across reloads). */
+export function indexLine(l: RawDiffLine, file: number, hunk: number, line: number, path: string): Line {
+  const side = l.t === 'del' ? 'old' : 'new';
+  const num = (side === 'old' ? l.o : l.n)!;
+  return {
+    t: l.t,
+    text: l.text,
+    o: l.o,
+    n: l.n,
+    noEol: l.noEol,
+    id: `${file}:${hunk}:${line}`,
+    side,
+    num,
+    key: `${path}|${side}|${num}`,
+  };
 }
 
 function readHeader(f: RawFile, line: string): void {

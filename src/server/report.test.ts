@@ -74,6 +74,22 @@ describe('buildReport', () => {
     expect(report).toContain('0:01  diff-loaded base=main head=feat/x files=4');
   });
 
+  it('counts clicks that select text as selections, not dead clicks', () => {
+    const r = buildReport([
+      {
+        id: SESSION.id,
+        events: [
+          ev(0, 'session-start', { at: '2026-11-27T10:00:00.000Z', repo: 'shop' }),
+          ev(1000, 'click', { target: 'td.code', area: 'file-body', interactive: false, selected: 42 }),
+          ev(2000, 'click', { target: 'td.code', area: 'file-body', interactive: false, selected: 7 }),
+        ],
+      },
+    ]);
+    expect(r).toContain('**Selected text** (to copy or read closely): file-body ×2');
+    expect(r).toMatch(/Clicks on things that do nothing\*\* \(2\+ times\): none/);
+    expect(r).toContain('(selected 42 chars)');
+  });
+
   it('says what to do when nothing has been recorded', () => {
     expect(buildReport([])).toContain('No sessions recorded yet');
   });

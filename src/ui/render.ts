@@ -1,6 +1,7 @@
 // File cards: the header, the diff table (unified or split), and the one function that fills a body.
 
 import { changeBlocks } from '../diff/change-blocks.ts';
+import { EXPAND_STEP, type Gap, gapsOf } from '../diff/expand.ts';
 import { prepareFile } from '../diff/prepare.ts';
 import type { DiffFile, Hunk, Line } from '../diff/types.ts';
 import { esc } from '../shared/html.ts';
@@ -17,6 +18,52 @@ function noteRows(keys: (string | undefined)[]): string {
   return notes.length ? `<tr class="note-row"><td colspan="4">${notes.map(noteHtml).join('')}</td></tr>` : '';
 }
 
+/** Buttons to show hidden unchanged lines: above the first change (imports), between changes, and below the last. */
+function gapRow(gap: Gap, last: boolean): string {
+  const button = (dir: string, label: string, title: string): string =>
+    `<button data-act="expand" data-gap="${gap.index}" data-dir="${dir}" title="${title}">${label}</button>`;
+  let buttons: string;
+  if (gap.size !== null && gap.size <= EXPAND_STEP) {
+    buttons = button(
+      'all',
+      `Show ${gap.size} hidden line${gap.size === 1 ? '' : 's'}`,
+      'Show the unchanged lines here',
+    );
+  } else if (gap.index === 0) {
+    buttons =
+      button('down', `⤒ File start (lines 1–${EXPAND_STEP})`, 'Show the top of the file: imports and declarations') +
+      button('up', `▲ ${EXPAND_STEP} more above`, 'Show more lines just above this change') +
+      button('all', `All ${gap.size} hidden lines`, 'Show everything above this change');
+  } else if (last) {
+    buttons =
+      button('down', `▼ ${EXPAND_STEP} more below`, 'Show more lines after the last change') +
+      button(
+        'all',
+        gap.size === null ? 'Rest of the file' : `Rest of the file (${gap.size} lines)`,
+        'Show the file to the end',
+      );
+  } else {
+    buttons =
+      button('down', `▼ ${EXPAND_STEP} below`, 'Show more lines after the change above') +
+      button('up', `▲ ${EXPAND_STEP} above`, 'Show more lines before the change below') +
+      button('all', `All ${gap.size} hidden lines`, 'Show every unchanged line between these changes');
+  }
+  return `<tr class="gap"><td colspan="4">${buttons}</td></tr>`;
+}
+
+/** Each hunk with its header, preceded by the hidden-lines row before it, plus the row after the last. */
+function hunksWithGaps(f: FileView, row: (h: Hunk) => string): string {
+  const gaps = new Map(gapsOf(f, f.content?.length).map((g) => [g.index, g]));
+  let html = '';
+  f.hunks.forEach((h, k) => {
+    const gap = gaps.get(k);
+    if (gap) html += gapRow(gap, false);
+    html += hunkRow(h) + row(h);
+  });
+  const end = gaps.get(f.hunks.length);
+  return html + (end ? gapRow(end, true) : '');
+}
+
 function hunkRow(h: Hunk): string {
   const range = h.newLen ? `Lines ${h.newStart}–${h.newStart + h.newLen - 1}` : `Removed at line ${h.oldStart}`;
   return `<tr class="hunk"><td colspan="4">${range}${h.fn ? ` · <span class="fn">${esc(h.fn)}</span>` : ''}</td></tr>`;
@@ -28,38 +75,40 @@ const numCell = (l: Line, n: number | undefined): string =>
 const codeCell = (l: Line): string =>
   `<td class="code ${typeClass(l)}" data-id="${l.id}">${l.html ?? esc(l.text)}</td>`;
 
-function unifiedTable(f: DiffFile): string {
+function unifiedTable(f: FileView): string {
   let html =
     '<table class="diff"><colgroup><col class="num"><col class="num"><col class="sign"><col></colgroup><tbody>';
-  for (const h of f.hunks) {
-    html += hunkRow(h);
+  html += hunksWithGaps(f, (h) => {
+    let rows = '';
     for (const l of h.lines) {
       const sign = `<td class="sign ${typeClass(l)}">${SHOWN_SIGN[l.t]}</td>`;
-      html += `<tr>${numCell(l, l.o)}${numCell(l, l.n)}${sign}${codeCell(l)}</tr>${noteRows([l.key])}`;
+      rows += `<tr>${numCell(l, l.o)}${numCell(l, l.n)}${sign}${codeCell(l)}</tr>${noteRows([l.key])}`;
     }
-  }
+    return rows;
+  });
   return html + '</tbody></table>';
 }
 
-function splitTable(f: DiffFile): string {
+function splitTable(f: FileView): string {
   let html = '<table class="diff split"><colgroup><col class="num"><col><col class="num"><col></colgroup><tbody>';
   const side = (l: Line | undefined, n: number | undefined): string =>
     l ? numCell(l, n) + codeCell(l) : '<td class="num blank"></td><td class="code blank"></td>';
-  for (const h of f.hunks) {
-    html += hunkRow(h);
+  html += hunksWithGaps(f, (h) => {
+    let rows = '';
     for (const block of changeBlocks(h.lines)) {
       if (block.kind === 'ctx') {
         const l = block.line;
-        html += `<tr>${side(l, l.o)}${side(l, l.n)}</tr>${noteRows([l.key])}`;
+        rows += `<tr>${side(l, l.o)}${side(l, l.n)}</tr>${noteRows([l.key])}`;
         continue;
       }
       const { dels, adds } = block;
       for (let r = 0; r < Math.max(dels.length, adds.length); r++) {
         const [del, add] = [dels[r], adds[r]];
-        html += `<tr>${side(del, del?.o)}${side(add, add?.n)}</tr>${noteRows([del?.key, add?.key])}`;
+        rows += `<tr>${side(del, del?.o)}${side(add, add?.n)}</tr>${noteRows([del?.key, add?.key])}`;
       }
     }
-  }
+    return rows;
+  });
   return html + '</tbody></table>';
 }
 
@@ -71,7 +120,7 @@ function emptyNotice(f: DiffFile): string {
   return 'Only file permissions changed.';
 }
 
-function fileBody(f: DiffFile): string {
+function fileBody(f: FileView): string {
   const fileNotes = notesFor(fileKey(f.path)).map(noteHtml).join('');
   let inner: string;
   if (f.binary || !f.hunks.length) inner = `<p class="notice">${emptyNotice(f)}</p>`;

@@ -1,5 +1,6 @@
 // Wiring: toolbar, sidebar, file cards, dialogs and keyboard shortcuts.
 
+import { type ExpandDirection, expandGap } from '../diff/expand.ts';
 import { prepareFile } from '../diff/prepare.ts';
 import { loadDiff, redraw, setView, setViewed } from './actions.ts';
 import { $, $$, debounce, toast } from './dom.ts';
@@ -17,7 +18,18 @@ import {
 } from './notes.ts';
 import { renderBody, setAllCollapsed, setCollapsed } from './render.ts';
 import { runSearch, searchActive, stepMatch } from './search.ts';
-import { fileKey, fileOf, isViewed, prefs, savePrefs, saveReview, state, type View, whenSaveFails } from './state.ts';
+import {
+  type FileView,
+  fileKey,
+  fileOf,
+  isViewed,
+  prefs,
+  savePrefs,
+  saveReview,
+  state,
+  type View,
+  whenSaveFails,
+} from './state.ts';
 import { applyFilter } from './tree.ts';
 import { track } from './usage.ts';
 
@@ -115,6 +127,24 @@ function bindSidebar(): void {
   });
 }
 
+/** Reveal hidden unchanged lines in a file, fetching its full text the first time. */
+async function showMore(f: FileView, gap: number, dir: ExpandDirection): Promise<void> {
+  if (!f.content) {
+    const res = await fetch(`/api/file?${new URLSearchParams({ ref: state.head, path: f.path })}`);
+    if (!res.ok) return toast("Couldn't load the file to show more lines");
+    const text = await res.text();
+    f.content = text.split('\n');
+    if (text.endsWith('\n')) f.content.pop();
+  }
+  const before = f.hunks.reduce((n, h) => n + h.lines.length, 0);
+  expandGap(f, gap, dir, f.content);
+  track('expand', { path: f.path, gap, dir, lines: f.hunks.reduce((n, h) => n + h.lines.length, 0) - before });
+  renderBody(f);
+  // Lines were re-numbered, so search matches point at old line objects: find them again.
+  if (searchActive()) runSearch(false);
+  else markMatches();
+}
+
 function bindFiles(): void {
   const main = $('#files');
   let ticking = false;
@@ -155,6 +185,11 @@ function bindFiles(): void {
         setCollapsed(f, !f.collapsed);
         track('collapse', { path: f.path, collapsed: f.collapsed, via: 'click' });
         break;
+      case 'expand': {
+        const btn = target.closest<HTMLElement>('[data-act="expand"]')!;
+        void showMore(f, Number(btn.dataset['gap']), btn.dataset['dir'] as ExpandDirection);
+        break;
+      }
       case 'show-big':
         track('show-big', { path: f.path });
         f.revealed = true;

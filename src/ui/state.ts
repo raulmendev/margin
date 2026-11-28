@@ -17,6 +17,8 @@ export interface FileView extends DiffFile {
   /** Code cells by line id; a context line has two in split view. */
   cells: Map<string, HTMLElement[]>;
   wordRanges: [Highlight, StaticRange][];
+  /** The new version of the file, one string per line: fetched the first time more context is shown. */
+  content?: string[];
 }
 
 /** Where a new note goes. */

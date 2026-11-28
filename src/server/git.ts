@@ -60,6 +60,24 @@ export async function listBranches(root: string): Promise<string[]> {
   return out.split('\n').filter((b) => b && !b.endsWith('/HEAD'));
 }
 
+const MAX_FILE_BYTES = 8 * 1024 * 1024;
+
+/** A file's content at a commit, for showing more context around a diff. */
+export function fileAt(root: string, ref: string, filePath: string): Promise<string> {
+  if (!filePath || filePath.includes('\0')) return Promise.reject(new Error('bad path'));
+  return new Promise((resolve, reject) => {
+    execFile(
+      'git',
+      ['cat-file', 'blob', `${ref}:${filePath}`],
+      { cwd: root, maxBuffer: MAX_FILE_BYTES },
+      (err, stdout, stderr) => {
+        if (err) reject(new Error((stderr || err.message).trim()));
+        else resolve(stdout);
+      },
+    );
+  });
+}
+
 export interface DiffOptions {
   base: string;
   head: string;

@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import type { ApiError, Meta, Review } from '../shared/api.ts';
-import { diff, isValidRef, listBranches } from './git.ts';
+import { diff, fileAt, isValidRef, listBranches } from './git.ts';
 import { MAX_REVIEW_BYTES, parseReview, readReview, writeReview } from './reviews.ts';
 import { appendBatch, parseBatch } from './usage-store.ts';
 
@@ -114,6 +114,12 @@ export function createHandler(config: AppConfig) {
       if (url.pathname === '/api/meta') return await meta(res);
       if (url.pathname === '/api/diff') return await diffRoute(url, res);
       if (url.pathname === '/api/review') return await reviewRoute(req, url, res);
+      if (url.pathname === '/api/file') {
+        const ref = url.searchParams.get('ref');
+        const file = url.searchParams.get('path') ?? '';
+        if (!(await isValidRef(ref, root))) return send(res, 404, { error: `unknown branch or commit: ${ref}` });
+        return send(res, 200, await fileAt(root, ref!, file), 'text/plain');
+      }
       if (url.pathname === '/api/usage' && req.method === 'POST' && config.record) {
         await appendBatch(parseBatch(await readBody(req)));
         return send(res, 204, null);

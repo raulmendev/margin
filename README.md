@@ -37,6 +37,8 @@ Running `margin` again for the same repo reuses the open server and just opens a
 - Search across the whole diff with match count and next/previous.
 - Click any line number to leave a note. **Notes** collects them, with the code each one
   refers to, as Markdown you can copy or download and send to someone.
+- Show the code around a change: **File start** reveals the imports at the top, and each hidden
+  stretch between or after changes can be opened 20 lines at a time or all at once.
 - Lockfiles, minified files and very large diffs start collapsed.
 - Light and dark mode follow your system.
 

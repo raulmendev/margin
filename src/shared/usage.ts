@@ -21,7 +21,7 @@ export type UsageEventType =
   | 'resize' // viewport
   | 'error' // message, where
   // raw input
-  | 'click' // target, area, interactive, x, y
+  | 'click' // target, area, interactive, x, y, selected (characters of text selected, if the click selected text)
   | 'key' // key, via: shortcut | search
   | 'scroll' // top, height, viewport, file
   // navigation and reading
@@ -33,6 +33,7 @@ export type UsageEventType =
   | 'collapse-all' // collapsed
   | 'viewed' // path, viewed, via
   | 'show-big' // path
+  | 'expand' // path, gap, dir, lines
   | 'filter' // q, shown
   | 'search' // q, matches
   | 'search-step' // dir, idx, matches

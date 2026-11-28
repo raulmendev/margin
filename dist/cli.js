@@ -55,6 +55,21 @@ async function listBranches(root2) {
   );
   return out.split("\n").filter((b) => b && !b.endsWith("/HEAD"));
 }
+var MAX_FILE_BYTES = 8 * 1024 * 1024;
+function fileAt(root2, ref, filePath) {
+  if (!filePath || filePath.includes("\0")) return Promise.reject(new Error("bad path"));
+  return new Promise((resolve, reject) => {
+    execFile(
+      "git",
+      ["cat-file", "blob", `${ref}:${filePath}`],
+      { cwd: root2, maxBuffer: MAX_FILE_BYTES },
+      (err, stdout, stderr) => {
+        if (err) reject(new Error((stderr || err.message).trim()));
+        else resolve(stdout);
+      }
+    );
+  });
+}
 function diff(root2, o) {
   const range = `${o.base}${o.mode === "tips" ? ".." : "..."}${o.head}`;
   const args = ["diff", "--no-color", "--no-ext-diff", "-M", `-U${o.context}`];
@@ -93,6 +108,7 @@ var IDLE_GAP_MS = 12e4;
 var RAGE_WINDOW_MS = 1200;
 var RAGE_CLICKS = 3;
 var BOUNCE_WINDOW_MS = 3e4;
+var BOUNCE_MIN_STAY_MS = 1e3;
 var SKIM_SPEED = 2;
 var SLOW_LOAD_MS = 1500;
 var TIMELINE_LIMIT = 200;
@@ -111,6 +127,7 @@ var FEATURES = [
   ["Collapse one file", (e) => e.type === "collapse"],
   ["Collapse/expand all", (e) => e.type === "collapse-all"],
   ["Show a large diff", (e) => e.type === "show-big"],
+  ["Show more context (imports, hidden lines)", (e) => e.type === "expand"],
   ["Change context lines", (e) => e.type === "setting" && e["name"] === "ctx"],
   ["Compare mode (tips)", (e) => e.type === "setting" && e["name"] === "mode"],
   ["Hide whitespace", (e) => e.type === "setting" && e["name"] === "ws"],
@@ -206,7 +223,8 @@ function bounces(sessions) {
     const focus = events.filter((e) => e.type === "file-focus");
     for (let i = 2; i < focus.length; i++) {
       const [a, b, c] = [focus[i - 2], focus[i - 1], focus[i]];
-      if (a["path"] === c["path"] && a["path"] !== b["path"] && c.t - b.t <= BOUNCE_WINDOW_MS) {
+      const stay = c.t - b.t;
+      if (a["path"] === c["path"] && a["path"] !== b["path"] && stay >= BOUNCE_MIN_STAY_MS && stay <= BOUNCE_WINDOW_MS) {
         const key = str(a["path"]);
         found.set(key, (found.get(key) ?? 0) + 1);
       }
@@ -268,9 +286,8 @@ function timeline(s) {
     }
     const { t, type, ...rest } = e;
     if (type === "click") {
-      out.push(
-        `${mmss(t)}  click ${str(rest["target"])} [${str(rest["area"])}]${rest["interactive"] ? "" : " (not clickable)"}`
-      );
+      const how = num(rest["selected"]) ? ` (selected ${num(rest["selected"])} chars)` : rest["interactive"] ? "" : " (not clickable)";
+      out.push(`${mmss(t)}  click ${str(rest["target"])} [${str(rest["area"])}]${how}`);
       continue;
     }
     const detail = Object.entries(rest).filter(([k]) => k !== "at").map(([k, v]) => `${k}=${str(v)}`).join(" ");
@@ -403,8 +420,12 @@ function buildReport(sessions, generatedAt = /* @__PURE__ */ new Date()) {
     ""
   );
   const rage = rageClicks(sessions);
+  const selections = countBy(
+    all.filter((e) => e.type === "click" && num(e["selected"]) > 0),
+    (e) => str(e["area"])
+  );
   const dead = countBy(
-    all.filter((e) => e.type === "click" && e["interactive"] === false),
+    all.filter((e) => e.type === "click" && e["interactive"] === false && !num(e["selected"])),
     (e) => `${str(e["target"])} in ${str(e["area"])}`
   ).filter(([, n]) => n >= 2);
   const bounced = bounces(sessions);
@@ -422,6 +443,7 @@ function buildReport(sessions, generatedAt = /* @__PURE__ */ new Date()) {
     "",
     `- **Repeated rapid clicks** (${RAGE_CLICKS}+ on the same thing within ${RAGE_WINDOW_MS / 1e3}s): ${[...rage].map(([k, n]) => `${code(k)} \xD7${n}`).join(", ") || "none"}`,
     `- **Clicks on things that do nothing** (2+ times): ${dead.map(([k, n]) => `${code(k)} \xD7${n}`).join(", ") || "none"}`,
+    `- **Selected text** (to copy or read closely): ${selections.map(([a, n]) => `${a} \xD7${n}`).join(", ") || "none"}`,
     `- **Came straight back to a file** (A\u2192B\u2192A within ${BOUNCE_WINDOW_MS / 1e3}s): ${[...bounced].map(([k, n]) => `${code(k)} \xD7${n}`).join(", ") || "none"}`,
     `- **Searches with no matches:** ${noMatch.map((e) => code(e["q"])).join(", ") || "none"}`,
     `- **Notes started then cancelled:** ${cancelled} of ${opened} opened`,
@@ -609,6 +631,12 @@ function createHandler(config) {
       if (url.pathname === "/api/meta") return await meta(res);
       if (url.pathname === "/api/diff") return await diffRoute(url, res);
       if (url.pathname === "/api/review") return await reviewRoute(req, url, res);
+      if (url.pathname === "/api/file") {
+        const ref = url.searchParams.get("ref");
+        const file2 = url.searchParams.get("path") ?? "";
+        if (!await isValidRef(ref, root2)) return send(res, 404, { error: `unknown branch or commit: ${ref}` });
+        return send(res, 200, await fileAt(root2, ref, file2), "text/plain");
+      }
       if (url.pathname === "/api/usage" && req.method === "POST" && config.record) {
         await appendBatch(parseBatch(await readBody(req)));
         return send(res, 204, null);

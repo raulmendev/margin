@@ -8,6 +8,7 @@ const IDLE_GAP_MS = 120_000; // a longer pause than this counts as away, not rea
 const RAGE_WINDOW_MS = 1200;
 const RAGE_CLICKS = 3;
 const BOUNCE_WINDOW_MS = 30_000;
+const BOUNCE_MIN_STAY_MS = 1000; // shorter stays are scroll jitter between small files, not a decision
 const SKIM_SPEED = 2; // viewports per second: faster than anyone reads
 const SLOW_LOAD_MS = 1500;
 const TIMELINE_LIMIT = 200;
@@ -28,6 +29,7 @@ const FEATURES: [string, (e: UsageEvent) => boolean][] = [
   ['Collapse one file', (e) => e.type === 'collapse'],
   ['Collapse/expand all', (e) => e.type === 'collapse-all'],
   ['Show a large diff', (e) => e.type === 'show-big'],
+  ['Show more context (imports, hidden lines)', (e) => e.type === 'expand'],
   ['Change context lines', (e) => e.type === 'setting' && e['name'] === 'ctx'],
   ['Compare mode (tips)', (e) => e.type === 'setting' && e['name'] === 'mode'],
   ['Hide whitespace', (e) => e.type === 'setting' && e['name'] === 'ws'],
@@ -150,7 +152,13 @@ function bounces(sessions: Session[]): Map<string, number> {
     const focus = events.filter((e) => e.type === 'file-focus');
     for (let i = 2; i < focus.length; i++) {
       const [a, b, c] = [focus[i - 2]!, focus[i - 1]!, focus[i]!];
-      if (a['path'] === c['path'] && a['path'] !== b['path'] && c.t - b.t <= BOUNCE_WINDOW_MS) {
+      const stay = c.t - b.t;
+      if (
+        a['path'] === c['path'] &&
+        a['path'] !== b['path'] &&
+        stay >= BOUNCE_MIN_STAY_MS &&
+        stay <= BOUNCE_WINDOW_MS
+      ) {
         const key = str(a['path']);
         found.set(key, (found.get(key) ?? 0) + 1);
       }
@@ -219,9 +227,12 @@ function timeline(s: Session): string[] {
     }
     const { t, type, ...rest } = e;
     if (type === 'click') {
-      out.push(
-        `${mmss(t)}  click ${str(rest['target'])} [${str(rest['area'])}]${rest['interactive'] ? '' : ' (not clickable)'}`,
-      );
+      const how = num(rest['selected'])
+        ? ` (selected ${num(rest['selected'])} chars)`
+        : rest['interactive']
+          ? ''
+          : ' (not clickable)';
+      out.push(`${mmss(t)}  click ${str(rest['target'])} [${str(rest['area'])}]${how}`);
       continue;
     }
     const detail = Object.entries(rest)
@@ -383,8 +394,12 @@ export function buildReport(sessions: Session[], generatedAt = new Date()): stri
 
   // ---- friction
   const rage = rageClicks(sessions);
+  const selections = countBy(
+    all.filter((e) => e.type === 'click' && num(e['selected']) > 0),
+    (e) => str(e['area']),
+  );
   const dead = countBy(
-    all.filter((e) => e.type === 'click' && e['interactive'] === false),
+    all.filter((e) => e.type === 'click' && e['interactive'] === false && !num(e['selected'])),
     (e) => `${str(e['target'])} in ${str(e['area'])}`,
   ).filter(([, n]) => n >= 2);
   const bounced = bounces(sessions);
@@ -404,6 +419,7 @@ export function buildReport(sessions: Session[], generatedAt = new Date()): stri
       [...rage].map(([k, n]) => `${code(k)} ×${n}`).join(', ') || 'none'
     }`,
     `- **Clicks on things that do nothing** (2+ times): ${dead.map(([k, n]) => `${code(k)} ×${n}`).join(', ') || 'none'}`,
+    `- **Selected text** (to copy or read closely): ${selections.map(([a, n]) => `${a} ×${n}`).join(', ') || 'none'}`,
     `- **Came straight back to a file** (A→B→A within ${BOUNCE_WINDOW_MS / 1000}s): ${
       [...bounced].map(([k, n]) => `${code(k)} ×${n}`).join(', ') || 'none'
     }`,

@@ -96,7 +96,11 @@ export function startRecording(meta: Meta): void {
     'click',
     (e) => {
       if (!(e.target instanceof Element)) return;
-      track('click', { ...describe(e.target), x: e.clientX, y: e.clientY });
+      // Clicking a label fires a second click on its checkbox; record just that one.
+      if (e.target instanceof HTMLLabelElement && e.target.control) return;
+      // A click that ends a text selection (drag or double-click) is selecting, not a dead click.
+      const selected = document.getSelection()?.toString().length ?? 0;
+      track('click', { ...describe(e.target), x: e.clientX, y: e.clientY, selected });
     },
     { capture: true },
   );
