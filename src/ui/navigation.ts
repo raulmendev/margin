@@ -2,6 +2,7 @@
 
 import { $ } from './dom.ts';
 import { type FileView, state, visibleFiles } from './state.ts';
+import { track } from './usage.ts';
 
 export function trackCurrent(): void {
   const vis = visibleFiles();
@@ -18,6 +19,7 @@ export function trackCurrent(): void {
   state.current = cur;
   const f = state.files[cur];
   if (!f) return;
+  track('file-focus', { path: f.path, add: f.add, del: f.del, collapsed: f.collapsed, index: f.i });
   f.sec.classList.add('current');
   f.item.setAttribute('aria-current', 'true');
   f.item.scrollIntoView({ block: 'nearest' });

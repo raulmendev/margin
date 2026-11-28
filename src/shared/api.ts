@@ -8,6 +8,8 @@ export interface Meta {
   base: string;
   head: string;
   branches: string[];
+  /** Started with --record: the page logs usage for `margin report`. */
+  record: boolean;
 }
 
 export interface ApiError {

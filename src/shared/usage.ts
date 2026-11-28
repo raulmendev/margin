@@ -1,0 +1,53 @@
+// Usage recording (`margin --record`): what the page sends and what the report reads.
+// Events describe what the reader did, never the code itself: paths, counts, settings, and
+// search terms, but not diff lines or note text.
+
+export type UsageValue = string | number | boolean | null;
+
+export interface UsageEvent {
+  /** Milliseconds since the page session started. */
+  t: number;
+  type: UsageEventType;
+  [field: string]: UsageValue;
+}
+
+export type UsageEventType =
+  // session and page
+  | 'session-start' // at (ISO time), repo, base, head, viewport, view, ctx, mode, ws
+  | 'diff-loaded' // base, head, files, add, del, ms
+  | 'diff-error' // message
+  | 'branch-picker' // base
+  | 'visibility' // state: visible | hidden
+  | 'resize' // viewport
+  | 'error' // message, where
+  // raw input
+  | 'click' // target, area, interactive, x, y
+  | 'key' // key, via: shortcut | search
+  | 'scroll' // top, height, viewport, file
+  // navigation and reading
+  | 'file-focus' // path, add, del, collapsed, index
+  | 'refs' // base, head, via: input | swap | picker
+  | 'setting' // name, value
+  | 'view' // view
+  | 'collapse' // path, collapsed, via
+  | 'collapse-all' // collapsed
+  | 'viewed' // path, viewed, via
+  | 'show-big' // path
+  | 'filter' // q, shown
+  | 'search' // q, matches
+  | 'search-step' // dir, idx, matches
+  // notes
+  | 'note-open' // side, path, existing
+  | 'note-save' // action: add | edit | delete, side, chars
+  | 'note-cancel' // side
+  | 'note-delete' // side
+  | 'notes-dialog'
+  | 'notes-export' // how: copy | download, notes
+  | 'notes-clear' // notes
+  | 'copy-path' // path
+  | 'help';
+
+export interface UsageBatch {
+  session: string;
+  events: UsageEvent[];
+}

@@ -47,6 +47,26 @@ By default it shows what the branch changed since it split off, like a PR. Switc
 restarts and browser changes, and git never commits them. `margin pr` uses the PR's remote branch
 names, so your notes stay with the PR as it gets new commits.
 
+## Recording how you use it
+
+To find out what works and what gets in the way, start Margin with `--record` (or set `MARGIN_RECORD=1`):
+
+```bash
+margin --record          # a red "● Recording" badge shows in the header
+margin report            # writes ~/.margin/reports/report-<time>.md
+margin report --stdout   # or prints it
+```
+
+The page logs clicks (what was clicked, and whether it was clickable at all), scrolling, keyboard
+shortcuts, which file you were on and for how long, searches, settings, notes opened and saved, and
+errors. It never logs code or note text. Sessions are saved in `~/.margin/sessions/`, one file each;
+delete them whenever you like.
+
+The report covers each session, which features you used and never used, keyboard versus mouse,
+time per file and how much you skimmed, friction signals (rapid repeated clicks, clicks on things
+that do nothing, jumping back to a file you just left, searches with no results, notes you started
+and cancelled, slow loads, errors) and a timeline of each session. Hand it to Claude to find what to improve.
+
 ## Shortcuts
 
 `j`/`k` next/previous file · `x` mark viewed and move on · `o` collapse · `/` search ·
@@ -68,11 +88,12 @@ which is committed so that installing needs no build step and no dependencies.
 ```
 src/
   server/      cli.ts · git.ts · pr.ts · reviews.ts (notes on disk) · routes.ts (HTTP)
+               usage-store.ts · report.ts (recording and the usage report)
   diff/        parse.ts · change-blocks.ts · word-diff.ts · prepare.ts   — pure, unit-tested
   highlight/   languages.ts (data) · tokenizer.ts                        — pure, unit-tested
   ui/          main.ts (entry) · state.ts · actions.ts · events.ts · render.ts · tree.ts
-               search.ts · notes.ts · highlights.ts · navigation.ts · markup.ts · dom.ts
-  shared/      api.ts (server ↔ page types) · html.ts
+               search.ts · notes.ts · highlights.ts · navigation.ts · markup.ts · dom.ts · usage.ts
+  shared/      api.ts (server ↔ page types) · usage.ts (recorded events) · html.ts
 scripts/       build.ts
 public/        index.html · style.css
 ```

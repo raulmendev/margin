@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { ApiError, Meta, Review } from '../shared/api.ts';
 import { diff, isValidRef, listBranches } from './git.ts';
 import { MAX_REVIEW_BYTES, parseReview, readReview, writeReview } from './reviews.ts';
+import { appendBatch, parseBatch } from './usage-store.ts';
 
 // Installed, this file is bundled into dist/cli.js next to a prebuilt dist/app.js.
 // In development it runs from src/server, and the page script is bundled on each request.
@@ -19,6 +20,7 @@ export interface AppConfig {
   reviewsDir: string;
   base: string;
   head: string;
+  record: boolean;
 }
 
 type Body = string | Meta | Review | ApiError | null;
@@ -66,6 +68,7 @@ export function createHandler(config: AppConfig) {
       base: config.base,
       head: config.head,
       branches: await listBranches(root),
+      record: config.record,
     });
   }
 
@@ -111,6 +114,10 @@ export function createHandler(config: AppConfig) {
       if (url.pathname === '/api/meta') return await meta(res);
       if (url.pathname === '/api/diff') return await diffRoute(url, res);
       if (url.pathname === '/api/review') return await reviewRoute(req, url, res);
+      if (url.pathname === '/api/usage' && req.method === 'POST' && config.record) {
+        await appendBatch(parseBatch(await readBody(req)));
+        return send(res, 204, null);
+      }
       if (url.pathname === '/app.js') return send(res, 200, await clientScript(), 'text/javascript');
       const file = STATIC[url.pathname];
       if (!file) return send(res, 404, 'not found', 'text/plain');

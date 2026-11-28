@@ -10,16 +10,22 @@ import { parseArgs } from 'node:util';
 import type { Meta } from '../shared/api.ts';
 import { currentBranch, guessBase, isValidRef, repoRoot } from './git.ts';
 import { prRefs } from './pr.ts';
+import { buildReport } from './report.ts';
 import { reviewsDir } from './reviews.ts';
 import { createHandler } from './routes.ts';
+import { readSessions, reportsDir, sessionsDir } from './usage-store.ts';
+import { mkdir, writeFile } from 'node:fs/promises';
 
 const USAGE = `Usage:
   margin [base] [head]        compare two branches (default: your branch vs main/master)
   margin pr <number|url>      review a GitHub pull request (needs the gh CLI)
+  margin report               write a usage report from sessions recorded with --record
 
 Options:
   -C, --repo <path>   use the repo at <path> instead of the current folder
   -p, --port <n>      first port to try (default ${process.env['MARGIN_PORT'] ?? 4747})
+  -r, --record        record how you use the page (clicks, scrolls, actions) for \`margin report\`
+      --stdout        with report: print the report instead of writing a file
   -h, --help          show this help
 
 Running margin again for the same repo reuses the open server and just opens a tab.`;
@@ -39,6 +45,8 @@ function readArgs() {
       options: {
         repo: { type: 'string', short: 'C' },
         port: { type: 'string', short: 'p' },
+        record: { type: 'boolean', short: 'r' },
+        stdout: { type: 'boolean' },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -89,11 +97,26 @@ async function resolveRefs(
   return { base: base!, head };
 }
 
+async function report(toStdout: boolean): Promise<void> {
+  const sessions = await readSessions();
+  const markdown = buildReport(sessions);
+  if (toStdout) return void process.stdout.write(markdown);
+  await mkdir(reportsDir(), { recursive: true });
+  const file = path.join(reportsDir(), `report-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}.md`);
+  await writeFile(file, markdown);
+  console.log(`margin: report from ${sessions.length} session(s) in ${sessionsDir()} → ${file}`);
+}
+
 const { values, positionals } = readArgs();
 if (values.help) {
   console.log(USAGE);
   process.exit(0);
 }
+if (positionals[0] === 'report') {
+  await report(!!values.stdout);
+  process.exit(0);
+}
+const record = !!values.record || process.env['MARGIN_RECORD'] === '1';
 
 // The shell expands "~" in `-C ~/x` but not in `--repo=~/x`, so handle it here too.
 const cwd = values.repo ? path.resolve(values.repo.replace(/^~(?=$|\/)/, os.homedir())) : process.cwd();
@@ -105,10 +128,11 @@ const label = `${title ? `"${title}" — ` : ''}${base}...${head} in ${path.base
 
 // One server per repo on a stable port, so saved page settings carry over and re-running reuses it.
 const firstPort = Number(values.port ?? process.env['MARGIN_PORT']) || FIRST_PORT;
-const server = http.createServer(createHandler({ root, reviewsDir: await reviewsDir(root), base, head }));
+const server = http.createServer(createHandler({ root, reviewsDir: await reviewsDir(root), base, head, record }));
 for (let port = firstPort; port < firstPort + PORTS_TO_TRY; port++) {
   const found = await probe(port);
-  if (typeof found === 'object' && found.root === root) {
+  // Reuse a server for this repo only if it records (or doesn't) the same way.
+  if (typeof found === 'object' && found.root === root && !!found.record === record) {
     const url = `http://127.0.0.1:${port}/${query}`;
     console.log(`margin: already running for ${path.basename(root)}; opening ${label} → ${url}`);
     openBrowser(url);
@@ -117,6 +141,7 @@ for (let port = firstPort; port < firstPort + PORTS_TO_TRY; port++) {
   if (found === 'free' && (await listen(server, port))) {
     const url = `http://127.0.0.1:${port}/${query}`;
     console.log(`margin: ${label} → ${url}  (Ctrl+C to stop)`);
+    if (record) console.log(`margin: recording usage to ${sessionsDir()}; run \`margin report\` afterwards`);
     openBrowser(url);
     break;
   }

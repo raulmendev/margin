@@ -4,8 +4,8 @@
 import { execFile as execFile3 } from "node:child_process";
 import { existsSync } from "node:fs";
 import http from "node:http";
-import os from "node:os";
-import path3 from "node:path";
+import os2 from "node:os";
+import path4 from "node:path";
 import { parseArgs } from "node:util";
 
 // src/server/git.ts
@@ -88,6 +88,362 @@ async function prRefs(root2, pr) {
   return { base: `${remote}/${info.baseRefName}`, head: `${remote}/${info.headRefName}`, title: info.title };
 }
 
+// src/server/report.ts
+var IDLE_GAP_MS = 12e4;
+var RAGE_WINDOW_MS = 1200;
+var RAGE_CLICKS = 3;
+var BOUNCE_WINDOW_MS = 3e4;
+var SKIM_SPEED = 2;
+var SLOW_LOAD_MS = 1500;
+var TIMELINE_LIMIT = 200;
+var FEATURES = [
+  ["Split view", (e) => e.type === "view" && e["view"] === "split"],
+  ["Search", (e) => e.type === "search"],
+  ["Search next/previous", (e) => e.type === "search-step"],
+  ["File filter", (e) => e.type === "filter"],
+  ["Line note", (e) => e.type === "note-save" && e["action"] === "add" && e["side"] !== "file"],
+  ["File note", (e) => e.type === "note-save" && e["action"] === "add" && e["side"] === "file"],
+  ["Edit a note", (e) => e.type === "note-save" && e["action"] === "edit"],
+  ["Notes dialog", (e) => e.type === "notes-dialog"],
+  ["Copy notes as Markdown", (e) => e.type === "notes-export" && e["how"] === "copy"],
+  ["Download notes", (e) => e.type === "notes-export" && e["how"] === "download"],
+  ["Mark file viewed", (e) => e.type === "viewed" && e["viewed"] === true],
+  ["Collapse one file", (e) => e.type === "collapse"],
+  ["Collapse/expand all", (e) => e.type === "collapse-all"],
+  ["Show a large diff", (e) => e.type === "show-big"],
+  ["Change context lines", (e) => e.type === "setting" && e["name"] === "ctx"],
+  ["Compare mode (tips)", (e) => e.type === "setting" && e["name"] === "mode"],
+  ["Hide whitespace", (e) => e.type === "setting" && e["name"] === "ws"],
+  ["Switch branches in the page", (e) => e.type === "refs"],
+  ["Copy path", (e) => e.type === "copy-path"],
+  ["Shortcut help", (e) => e.type === "help"],
+  ...["j", "k", "x", "o", "v", "/", "f", "N"].map((k) => [
+    `Shortcut ${k}`,
+    (e) => e.type === "key" && e["key"] === k
+  ])
+];
+var str = (v) => v === void 0 || v === null ? "" : String(v);
+var num = (v) => typeof v === "number" ? v : 0;
+var mmss = (ms) => {
+  const s = Math.round(ms / 1e3);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
+var secs = (ms) => `${Math.round(ms / 1e3)}s`;
+var minutes = (ms) => ms < 6e4 ? secs(ms) : `${(ms / 6e4).toFixed(1)} min`;
+var pct = (a, b) => b ? `${Math.round(a / b * 100)}%` : "\u2013";
+var median = (xs) => {
+  if (!xs.length) return 0;
+  const s = [...xs].sort((a, b) => a - b);
+  return s[Math.floor(s.length / 2)];
+};
+var table = (head2, rows) => rows.length ? [
+  `| ${head2.join(" | ")} |`,
+  `|${head2.map(() => "---").join("|")}|`,
+  ...rows.map((r) => `| ${r.join(" | ")} |`)
+].join("\n") : "_none_";
+var code = (s) => `\`${str(s).replaceAll("`", "'").replaceAll("|", "\\|")}\``;
+function activeTime(events, from, to) {
+  let total = 0;
+  let hidden = false;
+  let prev = from;
+  for (const e of events) {
+    if (e.t <= from) {
+      if (e.type === "visibility") hidden = e["state"] === "hidden";
+      continue;
+    }
+    const at = Math.min(e.t, to);
+    if (!hidden) total += Math.min(at - prev, IDLE_GAP_MS);
+    prev = at;
+    if (e.t >= to) break;
+    if (e.type === "visibility") hidden = e["state"] === "hidden";
+  }
+  if (prev < to && !hidden) total += Math.min(to - prev, IDLE_GAP_MS);
+  return total;
+}
+function summarize(s) {
+  const ev = s.events;
+  const start = ev.find((e) => e.type === "session-start");
+  const end = ev.at(-1).t;
+  const focus = ev.filter((e) => e.type === "file-focus");
+  const dwells = focus.map((e, k) => ({
+    path: str(e["path"]),
+    changed: num(e["add"]) + num(e["del"]),
+    ms: activeTime(ev, e.t, focus[k + 1]?.t ?? end)
+  }));
+  const loads = ev.filter((e) => e.type === "diff-loaded");
+  const counts = {};
+  for (const e of ev) counts[e.type] = (counts[e.type] ?? 0) + 1;
+  return {
+    s,
+    at: str(start?.["at"]),
+    repo: str(start?.["repo"]),
+    pairs: [...new Set(loads.map((e) => `${str(e["base"])}...${str(e["head"])}`))],
+    active: activeTime(ev, 0, end),
+    filesInDiff: Math.max(0, ...loads.map((e) => num(e["files"]))),
+    dwells,
+    counts
+  };
+}
+function rageClicks(sessions) {
+  const found = /* @__PURE__ */ new Map();
+  for (const { events } of sessions) {
+    const clicks = events.filter((e) => e.type === "click");
+    for (let i = 0; i + RAGE_CLICKS - 1 < clicks.length; i++) {
+      const run = clicks.slice(i, i + RAGE_CLICKS);
+      const same = run.every((c) => c["target"] === run[0]["target"]);
+      if (same && run.at(-1).t - run[0].t <= RAGE_WINDOW_MS) {
+        const key = `${str(run[0]["target"])} (${str(run[0]["area"])})`;
+        found.set(key, (found.get(key) ?? 0) + 1);
+        i += RAGE_CLICKS - 1;
+      }
+    }
+  }
+  return found;
+}
+function bounces(sessions) {
+  const found = /* @__PURE__ */ new Map();
+  for (const { events } of sessions) {
+    const focus = events.filter((e) => e.type === "file-focus");
+    for (let i = 2; i < focus.length; i++) {
+      const [a, b, c] = [focus[i - 2], focus[i - 1], focus[i]];
+      if (a["path"] === c["path"] && a["path"] !== b["path"] && c.t - b.t <= BOUNCE_WINDOW_MS) {
+        const key = str(a["path"]);
+        found.set(key, (found.get(key) ?? 0) + 1);
+      }
+    }
+  }
+  return found;
+}
+function scrolling(sessions) {
+  let screens = 0;
+  let skimmedScreens = 0;
+  for (const { events } of sessions) {
+    const samples = events.filter((e) => e.type === "scroll");
+    for (let i = 1; i < samples.length; i++) {
+      const [a, b] = [samples[i - 1], samples[i]];
+      const viewport = num(b["viewport"]) || 1;
+      const moved = Math.abs(num(b["top"]) - num(a["top"])) / viewport;
+      const seconds = Math.max((b.t - a.t) / 1e3, 1e-3);
+      if (b.t - a.t > 5e3) continue;
+      screens += moved;
+      if (moved / seconds > SKIM_SPEED) skimmedScreens += moved;
+    }
+  }
+  return { screens, skimmedScreens };
+}
+function countBy(events, key) {
+  const m = /* @__PURE__ */ new Map();
+  for (const e of events) m.set(key(e), (m.get(key(e)) ?? 0) + 1);
+  return [...m].sort((a, b) => b[1] - a[1]);
+}
+function timeline(s) {
+  const out = [];
+  const ev = s.events;
+  for (let i = 0; i < ev.length && out.length < TIMELINE_LIMIT; i++) {
+    const e = ev[i];
+    if (e.type === "scroll" || e.type === "file-focus") {
+      let j = i;
+      const files = [];
+      while (j < ev.length && (ev[j].type === "scroll" || ev[j].type === "file-focus")) {
+        if (ev[j].type === "file-focus") files.push(str(ev[j]["path"]).split("/").pop());
+        j++;
+      }
+      const samples = ev.slice(i, j).filter((x) => x.type === "scroll");
+      if (samples.length < 2) {
+        for (const x of ev.slice(i, j).filter((x2) => x2.type === "file-focus")) {
+          out.push(`${mmss(x.t)}  file-focus ${str(x["path"])} (+${num(x["add"])} \u2212${num(x["del"])})`);
+        }
+        i = j - 1;
+        continue;
+      }
+      const vp = num(samples[0]?.["viewport"]) || 1;
+      const dist = samples.length > 1 ? (num(samples.at(-1)["top"]) - num(samples[0]["top"])) / vp : 0;
+      const dir = dist >= 0 ? "\u2193" : "\u2191";
+      const passed = files.length ? `, through ${files.length} file(s): ${files.slice(0, 6).join(", ")}${files.length > 6 ? ", \u2026" : ""}` : "";
+      out.push(
+        `${mmss(e.t)}  scroll ${dir} ${Math.abs(dist).toFixed(1)} screens over ${secs(ev[j - 1].t - e.t)}${passed}`
+      );
+      i = j - 1;
+      continue;
+    }
+    const { t, type, ...rest } = e;
+    if (type === "click") {
+      out.push(
+        `${mmss(t)}  click ${str(rest["target"])} [${str(rest["area"])}]${rest["interactive"] ? "" : " (not clickable)"}`
+      );
+      continue;
+    }
+    const detail = Object.entries(rest).filter(([k]) => k !== "at").map(([k, v]) => `${k}=${str(v)}`).join(" ");
+    out.push(`${mmss(t)}  ${type}${detail ? ` ${detail}` : ""}`);
+  }
+  if (out.length >= TIMELINE_LIMIT)
+    out.push(`\u2026 (${ev.length} events in total; timeline cut at ${TIMELINE_LIMIT} lines)`);
+  return out;
+}
+function buildReport(sessions, generatedAt = /* @__PURE__ */ new Date()) {
+  const all = sessions.flatMap((s) => s.events);
+  const sums = sessions.map(summarize);
+  const out = [];
+  const add = (...lines) => void out.push(...lines);
+  add(
+    "# Margin usage report",
+    "",
+    `Generated ${generatedAt.toISOString()} from ${sessions.length} recorded session(s).`,
+    "",
+    "> Recorded with `margin --record`. Times are *active* time: pauses over 2 minutes and time with the tab",
+    "> hidden are left out. Events cover actions, paths and search terms, never code or note text.",
+    ""
+  );
+  if (!sessions.length) {
+    add("No sessions recorded yet. Start Margin with `margin --record`, review something, then run `margin report`.");
+    return out.join("\n") + "\n";
+  }
+  add(
+    "## Sessions",
+    "",
+    table(
+      [
+        "Started",
+        "Repo",
+        "Compared",
+        "Active",
+        "Files in diff",
+        "Files looked at",
+        "Marked viewed",
+        "Notes added",
+        "Searches"
+      ],
+      sums.map((x) => [
+        x.at.replace("T", " ").slice(0, 16),
+        x.repo,
+        x.pairs.map(code).join("<br>") || "\u2013",
+        minutes(x.active),
+        x.filesInDiff,
+        `${new Set(x.dwells.map((d) => d.path)).size} (${pct(new Set(x.dwells.map((d) => d.path)).size, x.filesInDiff)})`,
+        x.s.events.filter((e) => e.type === "viewed" && e["viewed"] === true).length,
+        x.s.events.filter((e) => e.type === "note-save" && e["action"] === "add").length,
+        x.counts["search"] ?? 0
+      ])
+    ),
+    ""
+  );
+  const used = FEATURES.map(([label2, test]) => [label2, all.filter(test).length]);
+  add(
+    "## Feature use",
+    "",
+    table(
+      ["Feature", "Times"],
+      used.filter(([, n]) => n).sort((a, b) => b[1] - a[1]).map(([l, n]) => [l, n])
+    ),
+    "",
+    `**Never used:** ${used.filter(([, n]) => !n).map(([l]) => l).join(", ") || "nothing \u2014 everything was used at least once"}.`,
+    ""
+  );
+  const via = (type) => countBy(
+    all.filter((e) => e.type === type),
+    (e) => str(e["via"]) || "unknown"
+  ).map(([k, n]) => `${k} ${n}`).join(", ") || "\u2013";
+  const keyNext = all.filter((e) => e.type === "key" && (e["key"] === "j" || e["key"] === "k")).length;
+  const treeClicks = all.filter((e) => e.type === "click" && e["target"] === "tree-file").length;
+  const stepKeys = all.filter((e) => e.type === "key" && e["via"] === "search").length;
+  const stepClicks = all.filter(
+    (e) => e.type === "click" && (e["target"] === "#qnext" || e["target"] === "#qprev")
+  ).length;
+  add(
+    "### Keyboard or mouse",
+    "",
+    table(
+      ["Action", "How"],
+      [
+        ["Move between files", `j/k ${keyNext}, sidebar clicks ${treeClicks}, plus scrolling`],
+        ["Mark viewed", via("viewed")],
+        ["Collapse a file", via("collapse")],
+        ["Next/previous match", `Enter ${stepKeys}, arrow buttons ${stepClicks}`],
+        ["Change branches", via("refs")]
+      ]
+    ),
+    "",
+    "### Most clicked",
+    "",
+    table(
+      ["Target", "Area", "Clicks"],
+      countBy(
+        all.filter((e) => e.type === "click"),
+        (e) => `${str(e["target"])}\0${str(e["area"])}`
+      ).slice(0, 20).map(([k, n]) => {
+        const [t, a] = k.split("\0");
+        return [code(t), a, n];
+      })
+    ),
+    ""
+  );
+  const dwells = sums.flatMap((x) => x.dwells).filter((d) => d.ms > 0);
+  const byFile = /* @__PURE__ */ new Map();
+  for (const d of dwells) {
+    const cur = byFile.get(d.path);
+    byFile.set(d.path, { path: d.path, changed: d.changed, ms: (cur?.ms ?? 0) + d.ms });
+  }
+  const files = [...byFile.values()];
+  const glanced = files.filter((f) => f.ms < 2e3);
+  const perHundred = files.filter((f) => f.changed > 0).map((f) => f.ms / f.changed * 100);
+  const sc = scrolling(sessions);
+  add(
+    "## Reading",
+    "",
+    `- Files looked at: ${files.length}. Median time per file: ${secs(median(files.map((f) => f.ms)))}; median per 100 changed lines: ${secs(median(perHundred))}.`,
+    `- Glanced at for under 2s: ${glanced.length} (${pct(glanced.length, files.length)}).`,
+    `- Scrolled ${sc.screens.toFixed(0)} screens in total; ${pct(sc.skimmedScreens, sc.screens)} of that faster than ${SKIM_SPEED} screens/second (skimming, not reading).`,
+    "",
+    "Longest time spent:",
+    "",
+    table(
+      ["File", "Changed lines", "Active time"],
+      files.sort((a, b) => b.ms - a.ms).slice(0, 12).map((f) => [code(f.path), f.changed, secs(f.ms)])
+    ),
+    ""
+  );
+  const rage = rageClicks(sessions);
+  const dead = countBy(
+    all.filter((e) => e.type === "click" && e["interactive"] === false),
+    (e) => `${str(e["target"])} in ${str(e["area"])}`
+  ).filter(([, n]) => n >= 2);
+  const bounced = bounces(sessions);
+  const noMatch = all.filter((e) => e.type === "search" && e["matches"] === 0);
+  const opened = all.filter((e) => e.type === "note-open").length;
+  const cancelled = all.filter((e) => e.type === "note-cancel").length;
+  const slow = all.filter((e) => e.type === "diff-loaded" && num(e["ms"]) > SLOW_LOAD_MS);
+  const errors = all.filter((e) => e.type === "error" || e.type === "diff-error");
+  const viewFlips = sessions.filter((s) => {
+    const v = s.events.filter((e) => e.type === "view");
+    return v.some((e, i) => i >= 2 && e.t - v[i - 2].t < 6e4);
+  }).length;
+  add(
+    "## Friction signals",
+    "",
+    `- **Repeated rapid clicks** (${RAGE_CLICKS}+ on the same thing within ${RAGE_WINDOW_MS / 1e3}s): ${[...rage].map(([k, n]) => `${code(k)} \xD7${n}`).join(", ") || "none"}`,
+    `- **Clicks on things that do nothing** (2+ times): ${dead.map(([k, n]) => `${code(k)} \xD7${n}`).join(", ") || "none"}`,
+    `- **Came straight back to a file** (A\u2192B\u2192A within ${BOUNCE_WINDOW_MS / 1e3}s): ${[...bounced].map(([k, n]) => `${code(k)} \xD7${n}`).join(", ") || "none"}`,
+    `- **Searches with no matches:** ${noMatch.map((e) => code(e["q"])).join(", ") || "none"}`,
+    `- **Notes started then cancelled:** ${cancelled} of ${opened} opened`,
+    `- **Flipped unified/split 3 times within a minute:** ${viewFlips} session(s)`,
+    `- **Slow diff loads** (over ${SLOW_LOAD_MS / 1e3}s): ${slow.map((e) => `${secs(num(e["ms"]))} for ${num(e["files"])} files`).join(", ") || "none"}`,
+    `- **Errors:** ${errors.map((e) => code(e["message"])).join(", ") || "none"}`,
+    ""
+  );
+  add("## Timelines", "");
+  for (const x of sums) {
+    add(
+      `### ${x.at.replace("T", " ").slice(0, 16)} \xB7 ${x.repo} \xB7 ${minutes(x.active)} active`,
+      "",
+      "```",
+      ...timeline(x.s),
+      "```",
+      ""
+    );
+  }
+  return out.join("\n").trimEnd() + "\n";
+}
+
 // src/server/reviews.ts
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -121,11 +477,55 @@ function parseReview(json) {
 }
 
 // src/server/routes.ts
-import { readFile as readFile2 } from "node:fs/promises";
+import { readFile as readFile3 } from "node:fs/promises";
+import path3 from "node:path";
+
+// src/server/usage-store.ts
+import { appendFile, mkdir as mkdir2, readdir, readFile as readFile2 } from "node:fs/promises";
+import os from "node:os";
 import path2 from "node:path";
-var bundled = path2.basename(import.meta.dirname) === "dist";
-var projectDir = path2.resolve(import.meta.dirname, bundled ? ".." : "../..");
-var publicDir = path2.join(projectDir, "public");
+var SESSION_ID = /^[0-9a-f-]{36}$/;
+var MAX_EVENTS_PER_BATCH = 5e3;
+var marginHome = () => process.env["MARGIN_HOME"] ?? path2.join(os.homedir(), ".margin");
+var sessionsDir = () => path2.join(marginHome(), "sessions");
+var reportsDir = () => path2.join(marginHome(), "reports");
+function parseBatch(json) {
+  const b = JSON.parse(json);
+  if (typeof b.session !== "string" || !SESSION_ID.test(b.session)) throw new Error("bad session id");
+  if (!Array.isArray(b.events) || b.events.length > MAX_EVENTS_PER_BATCH) throw new Error("bad events");
+  for (const e of b.events) {
+    if (!e || typeof e.t !== "number" || typeof e.type !== "string") throw new Error("bad event");
+  }
+  return { session: b.session, events: b.events };
+}
+async function appendBatch(batch, dir = sessionsDir()) {
+  if (!batch.events.length) return;
+  await mkdir2(dir, { recursive: true });
+  const lines = batch.events.map((e) => JSON.stringify(e)).join("\n") + "\n";
+  await appendFile(path2.join(dir, `${batch.session}.jsonl`), lines);
+}
+async function readSessions(dir = sessionsDir()) {
+  const names = await readdir(dir).catch(() => []);
+  const sessions = await Promise.all(
+    names.filter((n) => n.endsWith(".jsonl")).map(async (name) => {
+      const events = (await readFile2(path2.join(dir, name), "utf8")).split("\n").flatMap((line) => {
+        try {
+          return line ? [JSON.parse(line)] : [];
+        } catch {
+          return [];
+        }
+      }).sort((a, b) => a.t - b.t);
+      return { id: name.replace(/\.jsonl$/, ""), events };
+    })
+  );
+  const startedAt = (s) => String(s.events.find((e) => e.type === "session-start")?.["at"] ?? "");
+  return sessions.filter((s) => s.events.length).sort((a, b) => startedAt(a).localeCompare(startedAt(b)));
+}
+
+// src/server/routes.ts
+var bundled = path3.basename(import.meta.dirname) === "dist";
+var projectDir = path3.resolve(import.meta.dirname, bundled ? ".." : "../..");
+var publicDir = path3.join(projectDir, "public");
 var STATIC = { "/": "index.html", "/style.css": "style.css" };
 var TYPES = { ".html": "text/html", ".css": "text/css" };
 var MAX_CONTEXT = 1e5;
@@ -135,10 +535,10 @@ function send(res, status, body, type = "application/json") {
   else res.end(typeof body === "string" ? body : JSON.stringify(body));
 }
 async function clientScript() {
-  if (bundled) return readFile2(path2.join(projectDir, "dist/app.js"), "utf8");
+  if (bundled) return readFile3(path3.join(projectDir, "dist/app.js"), "utf8");
   const { build } = await import("esbuild");
   const result = await build({
-    entryPoints: [path2.join(projectDir, "src/ui/main.ts")],
+    entryPoints: [path3.join(projectDir, "src/ui/main.ts")],
     bundle: true,
     format: "esm",
     target: "es2023",
@@ -163,11 +563,12 @@ function createHandler(config) {
   async function meta(res) {
     send(res, 200, {
       app: "margin",
-      repo: path2.basename(root2),
+      repo: path3.basename(root2),
       root: root2,
       base: config.base,
       head: config.head,
-      branches: await listBranches(root2)
+      branches: await listBranches(root2),
+      record: config.record
     });
   }
   async function diffRoute(url, res) {
@@ -208,10 +609,14 @@ function createHandler(config) {
       if (url.pathname === "/api/meta") return await meta(res);
       if (url.pathname === "/api/diff") return await diffRoute(url, res);
       if (url.pathname === "/api/review") return await reviewRoute(req, url, res);
+      if (url.pathname === "/api/usage" && req.method === "POST" && config.record) {
+        await appendBatch(parseBatch(await readBody(req)));
+        return send(res, 204, null);
+      }
       if (url.pathname === "/app.js") return send(res, 200, await clientScript(), "text/javascript");
       const file = STATIC[url.pathname];
       if (!file) return send(res, 404, "not found", "text/plain");
-      send(res, 200, await readFile2(path2.join(publicDir, file), "utf8"), TYPES[path2.extname(file)]);
+      send(res, 200, await readFile3(path3.join(publicDir, file), "utf8"), TYPES[path3.extname(file)]);
     } catch (e) {
       send(res, 500, { error: e instanceof Error ? e.message : String(e) });
     }
@@ -219,13 +624,17 @@ function createHandler(config) {
 }
 
 // src/server/cli.ts
+import { mkdir as mkdir3, writeFile as writeFile2 } from "node:fs/promises";
 var USAGE = `Usage:
   margin [base] [head]        compare two branches (default: your branch vs main/master)
   margin pr <number|url>      review a GitHub pull request (needs the gh CLI)
+  margin report               write a usage report from sessions recorded with --record
 
 Options:
   -C, --repo <path>   use the repo at <path> instead of the current folder
   -p, --port <n>      first port to try (default ${process.env["MARGIN_PORT"] ?? 4747})
+  -r, --record        record how you use the page (clicks, scrolls, actions) for \`margin report\`
+      --stdout        with report: print the report instead of writing a file
   -h, --help          show this help
 
 Running margin again for the same repo reuses the open server and just opens a tab.`;
@@ -242,6 +651,8 @@ function readArgs() {
       options: {
         repo: { type: "string", short: "C" },
         port: { type: "string", short: "p" },
+        record: { type: "boolean", short: "r" },
+        stdout: { type: "boolean" },
         help: { type: "boolean", short: "h" }
       }
     });
@@ -263,8 +674,8 @@ async function probe(port) {
     const meta = await res.json();
     return meta.app === "margin" ? meta : "other";
   } catch (e) {
-    const code = e.cause?.code;
-    return code === "ECONNREFUSED" ? "free" : "other";
+    const code2 = e.cause?.code;
+    return code2 === "ECONNREFUSED" ? "free" : "other";
   }
 }
 function listen(server2, port) {
@@ -286,30 +697,45 @@ async function resolveRefs(root2, positionals2) {
   }
   return { base: base2, head: head2 };
 }
+async function report(toStdout) {
+  const sessions = await readSessions();
+  const markdown = buildReport(sessions);
+  if (toStdout) return void process.stdout.write(markdown);
+  await mkdir3(reportsDir(), { recursive: true });
+  const file = path4.join(reportsDir(), `report-${(/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-").slice(0, 19)}.md`);
+  await writeFile2(file, markdown);
+  console.log(`margin: report from ${sessions.length} session(s) in ${sessionsDir()} \u2192 ${file}`);
+}
 var { values, positionals } = readArgs();
 if (values.help) {
   console.log(USAGE);
   process.exit(0);
 }
-var cwd = values.repo ? path3.resolve(values.repo.replace(/^~(?=$|\/)/, os.homedir())) : process.cwd();
+if (positionals[0] === "report") {
+  await report(!!values.stdout);
+  process.exit(0);
+}
+var record = !!values.record || process.env["MARGIN_RECORD"] === "1";
+var cwd = values.repo ? path4.resolve(values.repo.replace(/^~(?=$|\/)/, os2.homedir())) : process.cwd();
 if (!existsSync(cwd)) fail(`no such folder: ${cwd}`);
 var root = await repoRoot(cwd) ?? fail(`not a git repository: ${cwd}`);
 var { base, head, title } = await resolveRefs(root, positionals);
 var query = `?${new URLSearchParams({ base, head })}`;
-var label = `${title ? `"${title}" \u2014 ` : ""}${base}...${head} in ${path3.basename(root)}`;
+var label = `${title ? `"${title}" \u2014 ` : ""}${base}...${head} in ${path4.basename(root)}`;
 var firstPort = Number(values.port ?? process.env["MARGIN_PORT"]) || FIRST_PORT;
-var server = http.createServer(createHandler({ root, reviewsDir: await reviewsDir(root), base, head }));
+var server = http.createServer(createHandler({ root, reviewsDir: await reviewsDir(root), base, head, record }));
 for (let port = firstPort; port < firstPort + PORTS_TO_TRY; port++) {
   const found = await probe(port);
-  if (typeof found === "object" && found.root === root) {
+  if (typeof found === "object" && found.root === root && !!found.record === record) {
     const url = `http://127.0.0.1:${port}/${query}`;
-    console.log(`margin: already running for ${path3.basename(root)}; opening ${label} \u2192 ${url}`);
+    console.log(`margin: already running for ${path4.basename(root)}; opening ${label} \u2192 ${url}`);
     openBrowser(url);
     process.exit(0);
   }
   if (found === "free" && await listen(server, port)) {
     const url = `http://127.0.0.1:${port}/${query}`;
     console.log(`margin: ${label} \u2192 ${url}  (Ctrl+C to stop)`);
+    if (record) console.log(`margin: recording usage to ${sessionsDir()}; run \`margin report\` afterwards`);
     openBrowser(url);
     break;
   }

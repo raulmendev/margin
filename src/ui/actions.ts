@@ -20,6 +20,7 @@ import {
   type View,
 } from './state.ts';
 import { renderTree, updateProgress, updateTreeItem } from './tree.ts';
+import { track } from './usage.ts';
 
 /** Same branch on both sides (e.g. you're on main): ask which branch to review instead of showing nothing. */
 function showBranchPicker(): void {
@@ -37,6 +38,7 @@ function showBranchPicker(): void {
   state.loadedPair = null;
   renderTree();
   updateProgress();
+  track('branch-picker', { base: state.base });
   $<HTMLInputElement>('#head').focus();
 }
 
@@ -54,9 +56,11 @@ export async function loadDiff(): Promise<void> {
   });
   document.title = `Margin · ${state.head} vs ${state.base}`;
 
+  const t0 = performance.now();
   const res = await fetch(`/api/diff?${params}`);
   if (!res.ok) {
     const { error } = (await res.json().catch(() => ({ error: res.statusText }))) as ApiError;
+    track('diff-error', { message: error });
     main.innerHTML = `<p class="empty-state">Couldn't compare: ${esc(error)}</p>`;
     state.files = [];
     state.loadedPair = null;
@@ -74,6 +78,14 @@ export async function loadDiff(): Promise<void> {
   state.loadedPair = pairName();
   state.current = -1;
   redraw();
+  track('diff-loaded', {
+    base: state.base,
+    head: state.head,
+    files: files.length,
+    add: files.reduce((s, f) => s + f.add, 0),
+    del: files.reduce((s, f) => s + f.del, 0),
+    ms: Math.round(performance.now() - t0),
+  });
   trackCurrent();
 }
 
@@ -89,6 +101,7 @@ export function syncViewButtons(): void {
 
 export function setView(view: View): void {
   prefs.view = view;
+  track('view', { view });
   savePrefs();
   syncViewButtons();
   const current = state.files[state.current];
@@ -96,7 +109,8 @@ export function setView(view: View): void {
   if (current) goToFile(current);
 }
 
-export function setViewed(f: FileView, viewed: boolean): void {
+export function setViewed(f: FileView, viewed: boolean, via: 'checkbox' | 'x'): void {
+  track('viewed', { path: f.path, viewed, via });
   if (viewed) state.viewed.add(f.path);
   else state.viewed.delete(f.path);
   saveReview();

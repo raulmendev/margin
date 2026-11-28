@@ -19,39 +19,49 @@ import { renderBody, setAllCollapsed, setCollapsed } from './render.ts';
 import { runSearch, searchActive, stepMatch } from './search.ts';
 import { fileKey, fileOf, isViewed, prefs, savePrefs, saveReview, state, type View, whenSaveFails } from './state.ts';
 import { applyFilter } from './tree.ts';
+import { track } from './usage.ts';
 
 const input = (sel: string): HTMLInputElement => $<HTMLInputElement>(sel);
 
 /** Load whatever is in the Compare / Base boxes, if it changed. */
-function onRefChange(): void {
+function onRefChange(via: 'input' | 'swap' | 'picker'): void {
   const base = input('#base').value.trim();
   const head = input('#head').value.trim();
   if (!base || !head || (base === state.base && head === state.head)) return;
   state.base = base;
   state.head = head;
+  track('refs', { base, head, via });
   void loadDiff();
 }
 
 function bindToolbar(): void {
-  input('#base').addEventListener('change', onRefChange);
-  input('#head').addEventListener('change', onRefChange);
+  input('#base').addEventListener('change', () => onRefChange('input'));
+  input('#head').addEventListener('change', () => onRefChange('input'));
   $('#swap').addEventListener('click', () => {
     [input('#base').value, input('#head').value] = [input('#head').value, input('#base').value];
-    onRefChange();
+    onRefChange('swap');
   });
 
   $$('.seg button').forEach((b) => b.addEventListener('click', () => setView(b.dataset['view'] as View)));
   const reloadOn = (sel: string, apply: (el: HTMLInputElement) => void): void =>
     input(sel).addEventListener('change', (e) => {
-      apply(e.target as HTMLInputElement);
+      const el = e.target as HTMLInputElement;
+      apply(el);
+      track('setting', { name: sel.slice(1), value: el.type === 'checkbox' ? el.checked : el.value });
       savePrefs();
       void loadDiff();
     });
   reloadOn('#ctx', (el) => (prefs.ctx = el.value));
   reloadOn('#mode', (el) => (prefs.mode = el.value === 'tips' ? 'tips' : 'pr'));
   reloadOn('#ws', (el) => (prefs.ws = el.checked));
-  $('#collapseAll').addEventListener('click', () => setAllCollapsed(true));
-  $('#expandAll').addEventListener('click', () => setAllCollapsed(false));
+  $('#collapseAll').addEventListener('click', () => {
+    track('collapse-all', { collapsed: true });
+    setAllCollapsed(true);
+  });
+  $('#expandAll').addEventListener('click', () => {
+    track('collapse-all', { collapsed: false });
+    setAllCollapsed(false);
+  });
 
   const q = input('#q');
   q.addEventListener(
@@ -59,12 +69,14 @@ function bindToolbar(): void {
     debounce(() => {
       state.search.q = q.value;
       runSearch(true);
+      if (searchActive()) track('search', { q: q.value, matches: state.search.matches.length });
     }, 150),
   );
   q.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
       e.preventDefault();
-      stepMatch(e.shiftKey ? -1 : 1);
+      track('key', { key: e.shiftKey ? 'Shift+Enter' : 'Enter', via: 'search' });
+      stepSearch(e.shiftKey ? -1 : 1);
     }
     if (e.key === 'Escape') {
       q.value = '';
@@ -73,8 +85,13 @@ function bindToolbar(): void {
       q.blur();
     }
   });
-  $('#qnext').addEventListener('click', () => stepMatch(1));
-  $('#qprev').addEventListener('click', () => stepMatch(-1));
+  $('#qnext').addEventListener('click', () => stepSearch(1));
+  $('#qprev').addEventListener('click', () => stepSearch(-1));
+}
+
+function stepSearch(dir: 1 | -1): void {
+  stepMatch(dir);
+  track('search-step', { dir, idx: state.search.idx, matches: state.search.matches.length });
 }
 
 function bindSidebar(): void {
@@ -84,6 +101,7 @@ function bindSidebar(): void {
     debounce(() => {
       state.filter = filter.value;
       applyFilter();
+      track('filter', { q: filter.value, shown: state.files.filter((f) => !f.hidden).length });
       if (searchActive()) runSearch(false);
       trackCurrent();
     }, 120),
@@ -118,7 +136,7 @@ function bindFiles(): void {
     const picked = target.closest<HTMLElement>('[data-branch]')?.dataset['branch'];
     if (picked) {
       input('#head').value = picked;
-      onRefChange();
+      onRefChange('picker');
       return;
     }
     if (!target.closest('.file')) return;
@@ -135,8 +153,10 @@ function bindFiles(): void {
     switch (target.closest<HTMLElement>('[data-act]')?.dataset['act']) {
       case 'toggle':
         setCollapsed(f, !f.collapsed);
+        track('collapse', { path: f.path, collapsed: f.collapsed, via: 'click' });
         break;
       case 'show-big':
+        track('show-big', { path: f.path });
         f.revealed = true;
         renderBody(f);
         markMatches();
@@ -146,12 +166,14 @@ function bindFiles(): void {
         openEditor(f, { key: fileKey(f.path), side: 'file', line: 0 });
         break;
       case 'copy-path':
+        track('copy-path', { path: f.path });
         void navigator.clipboard.writeText(f.path).then(() => toast('Path copied'));
         break;
       case 'save-note':
         saveEditor();
         break;
       case 'cancel-note':
+        track('note-cancel', { via: 'click' });
         closeEditor();
         break;
       case 'edit-note': {
@@ -166,7 +188,7 @@ function bindFiles(): void {
   });
   main.addEventListener('change', (e) => {
     const el = e.target as HTMLInputElement;
-    if (el.dataset['act'] === 'viewed') setViewed(fileOf(el), el.checked);
+    if (el.dataset['act'] === 'viewed') setViewed(fileOf(el), el.checked, 'checkbox');
   });
   main.addEventListener('keydown', (e) => {
     if (!inEditor(e.target as Element)) return;
@@ -176,6 +198,7 @@ function bindFiles(): void {
     }
     if (e.key === 'Escape') {
       e.preventDefault();
+      track('note-cancel', { via: 'Escape' });
       closeEditor();
     }
   });
@@ -197,7 +220,10 @@ function bindDialogs(): void {
   const markdownOut = $<HTMLTextAreaElement>('#mdOut');
   const summary = $<HTMLTextAreaElement>('#summary');
   $('#notesBtn').addEventListener('click', openNotesDialog);
-  $('#helpBtn').addEventListener('click', () => $<HTMLDialogElement>('#helpDialog').showModal());
+  $('#helpBtn').addEventListener('click', () => {
+    track('help');
+    $<HTMLDialogElement>('#helpDialog').showModal();
+  });
   const saveSummary = debounce(saveReview, 400);
   summary.addEventListener('input', () => {
     state.summary = summary.value;
@@ -205,12 +231,17 @@ function bindDialogs(): void {
     markdownOut.value = buildMarkdown();
   });
   $('#copyMd').addEventListener('click', () => {
+    track('notes-export', { how: 'copy', notes: state.notes.length });
     void navigator.clipboard.writeText(buildMarkdown()).then(() => toast('Markdown copied'));
   });
-  $('#downloadMd').addEventListener('click', downloadMarkdown);
+  $('#downloadMd').addEventListener('click', () => {
+    track('notes-export', { how: 'download', notes: state.notes.length });
+    downloadMarkdown();
+  });
   $('#clearNotes').addEventListener('click', () => {
     if (!state.notes.length && !state.summary) return;
     if (!confirm(`Delete all ${state.notes.length} notes and the summary for this comparison?`)) return;
+    track('notes-clear', { notes: state.notes.length });
     state.notes = [];
     state.summary = '';
     saveReview();
@@ -225,6 +256,7 @@ function bindKeyboard(): void {
     const typing = e.target instanceof Element && e.target.closest('input, textarea, select');
     if (typing || document.querySelector('dialog[open]') || e.metaKey || e.ctrlKey || e.altKey) return;
     const f = state.files[state.current];
+    if ('jkxov/fN?'.includes(e.key)) track('key', { key: e.key, via: 'shortcut' });
     switch (e.key) {
       case 'j':
         stepFile(1);
@@ -234,11 +266,13 @@ function bindKeyboard(): void {
         break;
       case 'x':
         if (!f) break;
-        setViewed(f, !isViewed(f));
+        setViewed(f, !isViewed(f), 'x');
         if (isViewed(f)) stepFile(1);
         break;
       case 'o':
-        if (f) setCollapsed(f, !f.collapsed);
+        if (!f) break;
+        setCollapsed(f, !f.collapsed);
+        track('collapse', { path: f.path, collapsed: f.collapsed, via: 'o' });
         break;
       case 'v':
         setView(prefs.view === 'split' ? 'unified' : 'split');
@@ -254,6 +288,7 @@ function bindKeyboard(): void {
         openNotesDialog();
         break;
       case '?':
+        track('help');
         $<HTMLDialogElement>('#helpDialog').showModal();
         break;
       default:

@@ -51,7 +51,7 @@ export const prefs: Prefs = {
 export const savePrefs = (): void => localStorage.setItem(STORAGE_PREFIX + 'prefs', JSON.stringify(prefs));
 
 export const state = {
-  meta: { app: 'margin', repo: '', root: '', base: '', head: '', branches: [] } as Meta,
+  meta: { app: 'margin', repo: '', root: '', base: '', head: '', branches: [], record: false } as Meta,
   base: '',
   head: '',
   /** The pair currently on screen, so a reload of the same pair can keep what was collapsed. */

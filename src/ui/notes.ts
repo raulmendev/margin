@@ -5,6 +5,7 @@ import { treeOrder } from '../diff/parse.ts';
 import { $ } from './dom.ts';
 import { rerenderFile } from './render.ts';
 import { type FileView, type Note, type NoteTarget, notesFor, saveReview, state } from './state.ts';
+import { track } from './usage.ts';
 
 /** An open editor and what it is for. */
 interface Editor {
@@ -48,6 +49,7 @@ export function openEditor(file: FileView, target: NoteTarget, existing: Note | 
     row.after(tr);
   }
   editor = { el, file, target, note: existing, hiddenNote };
+  track('note-open', { side: target.side, path: file.path, existing: !!existing });
   textarea.focus();
 }
 
@@ -62,6 +64,7 @@ export function saveEditor(): void {
   if (!editor) return;
   const { el, file, target, note } = editor;
   const text = $<HTMLTextAreaElement>('textarea', el).value.trim();
+  track('note-save', { action: note ? (text ? 'edit' : 'delete') : 'add', side: target.side, chars: text.length });
   if (note) {
     if (text) note.text = text;
     else state.notes = state.notes.filter((n) => n !== note);
@@ -82,6 +85,7 @@ export function saveEditor(): void {
 
 export function deleteNote(file: FileView, id: string): void {
   if (!confirm('Delete this note?')) return;
+  track('note-delete', { path: file.path });
   state.notes = state.notes.filter((n) => n.id !== id);
   saveReview();
   rerenderFile(file);
@@ -114,6 +118,7 @@ export function buildMarkdown(): string {
 }
 
 export function openNotesDialog(): void {
+  track('notes-dialog');
   closeEditor();
   $<HTMLTextAreaElement>('#summary').value = state.summary;
   $<HTMLTextAreaElement>('#mdOut').value = buildMarkdown();
