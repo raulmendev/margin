@@ -6,7 +6,7 @@ import { loadDiff, syncViewButtons } from './actions.ts';
 import { $ } from './dom.ts';
 import { bindEvents } from './events.ts';
 import { prefs, state } from './state.ts';
-import { startRecording } from './usage.ts';
+import { startTracking } from './usage.ts';
 
 async function init(): Promise<void> {
   state.meta = (await (await fetch('/api/meta')).json()) as Meta;
@@ -23,7 +23,7 @@ async function init(): Promise<void> {
   $<HTMLInputElement>('#ws').checked = prefs.ws;
   $<HTMLInputElement>('#wt').checked = prefs.uncommitted;
   syncViewButtons();
-  startRecording(state.meta);
+  startTracking(state.meta);
   bindEvents();
   await loadDiff();
 }

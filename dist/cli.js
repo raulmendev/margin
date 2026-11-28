@@ -5,13 +5,283 @@ import { execFile as execFile3 } from "node:child_process";
 import { existsSync } from "node:fs";
 import http from "node:http";
 import os2 from "node:os";
-import path5 from "node:path";
+import path6 from "node:path";
 import { parseArgs } from "node:util";
+
+// src/server/analytics.ts
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { appendFile as appendFile2, mkdir as mkdir2, readdir as readdir2, readFile as readFile2, rename, unlink, writeFile as writeFile2 } from "node:fs/promises";
+import path2 from "node:path";
+
+// src/shared/stats.ts
+var AREAS = [
+  "toolbar",
+  "sidebar",
+  "file-header",
+  "note-editor",
+  "note",
+  "file-body",
+  "dialog",
+  "branch-picker",
+  "page"
+];
+var PASTE_TARGETS = ["note-editor", "summary", "search", "filter", "branch", "other"];
+var SHORTCUTS = ["j", "k", "x", "o", "v", "/", "f", "N", "?", "Enter", "Shift+Enter"];
+var SETTINGS = {
+  ctx: ["3", "10", "full"],
+  mode: ["pr", "tips"],
+  ws: ["true", "false"],
+  wt: ["true", "false"]
+};
+var STAT_KEYS = /* @__PURE__ */ new Set([
+  "sessions",
+  "minutes.active",
+  "diffs.loaded",
+  "diffs.files",
+  "diffs.with-uncommitted",
+  "diffs.slow",
+  "diffs.failed",
+  "refresh",
+  "refresh.unviewed",
+  "errors",
+  "branch-picker",
+  ...["input", "swap", "picker"].map((v) => `refs.${v}`),
+  ...Object.entries(SETTINGS).flatMap(([name, values2]) => values2.map((v) => `setting.${name}.${v}`)),
+  "view.unified",
+  "view.split",
+  "collapse.click",
+  "collapse.o",
+  "collapse-all",
+  "expand-all",
+  "viewed.checkbox",
+  "viewed.x",
+  "unviewed",
+  "show-big",
+  ...["down", "up", "all"].map((v) => `expand.${v}`),
+  "expand.lines",
+  "filter",
+  "search",
+  "search.no-matches",
+  "search-step",
+  ...SHORTCUTS.map((k) => `key.${k}`),
+  "note.open-line",
+  "note.open-file",
+  "note.add",
+  "note.edit",
+  "note.delete",
+  "note.cancel",
+  "note.chars",
+  "notes-dialog",
+  "notes-export.copy",
+  "notes-export.download",
+  "notes-clear",
+  "copy-path",
+  "help",
+  "files.focused",
+  ...AREAS.flatMap((a) => [`click.${a}`, `click.dead.${a}`, `copy.${a}`]),
+  "copy.chars",
+  ...PASTE_TARGETS.map((t) => `paste.${t}`),
+  "paste.chars"
+]);
+var CLICK_TARGET = /^click\.target\.(act:[a-z-]{1,24}|#[A-Za-z]{1,24}|view:(unified|split)|line-number|tree-file|tree-folder|picker-branch)$/;
+var isStatKey = (key) => STAT_KEYS.has(key) || CLICK_TARGET.test(key);
+function addCounts(into, more) {
+  for (const [k, n] of Object.entries(more)) into[k] = (into[k] ?? 0) + n;
+  return into;
+}
+
+// src/server/usage-store.ts
+import { appendFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+var SESSION_ID = /^[0-9a-f-]{36}$/;
+var MAX_EVENTS_PER_BATCH = 5e3;
+var marginHome = () => process.env["MARGIN_HOME"] ?? path.join(os.homedir(), ".margin");
+var sessionsDir = () => path.join(marginHome(), "sessions");
+var reportsDir = () => path.join(marginHome(), "reports");
+async function saveReport(markdown, dir = reportsDir()) {
+  await mkdir(dir, { recursive: true });
+  const file = path.join(dir, `report-${(/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-").slice(0, 19)}.md`);
+  await writeFile(file, markdown);
+  return file;
+}
+function parseBatch(json) {
+  const b = JSON.parse(json);
+  if (typeof b.session !== "string" || !SESSION_ID.test(b.session)) throw new Error("bad session id");
+  if (!Array.isArray(b.events) || b.events.length > MAX_EVENTS_PER_BATCH) throw new Error("bad events");
+  for (const e of b.events) {
+    if (!e || typeof e.t !== "number" || typeof e.type !== "string") throw new Error("bad event");
+  }
+  return { session: b.session, events: b.events };
+}
+async function appendBatch(batch, dir = sessionsDir()) {
+  if (!batch.events.length) return;
+  await mkdir(dir, { recursive: true });
+  const lines = batch.events.map((e) => JSON.stringify(e)).join("\n") + "\n";
+  await appendFile(path.join(dir, `${batch.session}.jsonl`), lines);
+}
+async function readSessions(dir = sessionsDir()) {
+  const names = await readdir(dir).catch(() => []);
+  const sessions = await Promise.all(
+    names.filter((n) => n.endsWith(".jsonl")).map(async (name) => {
+      const events = (await readFile(path.join(dir, name), "utf8")).split("\n").flatMap((line) => {
+        try {
+          return line ? [JSON.parse(line)] : [];
+        } catch {
+          return [];
+        }
+      }).sort((a, b) => a.t - b.t);
+      return { id: name.replace(/\.jsonl$/, ""), events };
+    })
+  );
+  const startedAt = (s) => String(s.events.find((e) => e.type === "session-start")?.["at"] ?? "");
+  return sessions.filter((s) => s.events.length).sort((a, b) => startedAt(a).localeCompare(startedAt(b)));
+}
+
+// src/server/analytics.ts
+var ANALYTICS_URL = "";
+var KEEP_DAYS = 90;
+var MAX_COUNT = 1e6;
+var statsDir = () => path2.join(marginHome(), "stats");
+var configFile = () => path2.join(marginHome(), "config.json");
+var uploadUrl = () => process.env["MARGIN_ANALYTICS_URL"] ?? ANALYTICS_URL;
+async function readConfig() {
+  try {
+    return JSON.parse(await readFile2(configFile(), "utf8"));
+  } catch {
+    return {};
+  }
+}
+async function writeConfig(change) {
+  const config = { ...await readConfig(), ...change };
+  await mkdir2(marginHome(), { recursive: true });
+  await writeFile2(configFile(), JSON.stringify(config, null, 2) + "\n");
+  return config;
+}
+async function offBecause() {
+  if (process.env["DO_NOT_TRACK"] === "1") return "DO_NOT_TRACK=1 is set";
+  if (process.env["MARGIN_ANALYTICS"] === "0") return "MARGIN_ANALYTICS=0 is set";
+  if ((await readConfig()).analytics === false) return "turned off with `margin analytics off`";
+  return null;
+}
+var analyticsOn = async () => await offBecause() === null;
+var setAnalytics = (on) => writeConfig({ analytics: on });
+async function firstRunNotice() {
+  if (!await analyticsOn() || (await readConfig()).noticeShown) return null;
+  await writeConfig({ noticeShown: true });
+  return "margin: Margin counts which of its features you use (never code, file names, branches or notes) to learn what to improve.\n        See it with `margin analytics`; turn it off with `margin analytics off`.";
+}
+function parseStats(json) {
+  const { counts } = JSON.parse(json);
+  if (!counts || typeof counts !== "object") throw new Error("bad stats");
+  const clean = {};
+  for (const [k, n] of Object.entries(counts)) {
+    if (!isStatKey(k) || !Number.isInteger(n) || n < 0 || n > MAX_COUNT) throw new Error(`bad stat: ${k}`);
+    clean[k] = n;
+  }
+  return clean;
+}
+var today = () => (/* @__PURE__ */ new Date()).toLocaleDateString("sv");
+async function appendStats(counts, dir = statsDir()) {
+  if (!Object.keys(counts).length) return;
+  await mkdir2(dir, { recursive: true });
+  await appendFile2(path2.join(dir, `${today()}.jsonl`), JSON.stringify(counts) + "\n");
+}
+async function sumFile(file) {
+  const total = {};
+  for (const line of (await readFile2(file, "utf8")).split("\n")) {
+    try {
+      if (line) addCounts(total, JSON.parse(line));
+    } catch {
+    }
+  }
+  return total;
+}
+var DAY_FILE = /^(\d{4}-\d{2}-\d{2})(\.sent)?\.jsonl$/;
+async function readStats(dir = statsDir()) {
+  const names = (await readdir2(dir).catch(() => [])).filter((n) => DAY_FILE.test(n)).sort().reverse();
+  return Promise.all(
+    names.map(async (n) => {
+      const [, day, sent] = DAY_FILE.exec(n);
+      return { day, sent: !!sent, counts: await sumFile(path2.join(dir, n)) };
+    })
+  );
+}
+function version() {
+  for (const rel of ["../package.json", "../../package.json"]) {
+    try {
+      return JSON.parse(readFileSync(path2.resolve(import.meta.dirname, rel), "utf8")).version;
+    } catch {
+    }
+  }
+  return "unknown";
+}
+async function uploadStats(dir = statsDir(), url = uploadUrl()) {
+  if (!url || !await analyticsOn()) return 0;
+  let { installId } = await readConfig();
+  installId ??= (await writeConfig({ installId: randomUUID() })).installId;
+  let sent = 0;
+  for (const name of await readdir2(dir).catch(() => [])) {
+    const day = /^(\d{4}-\d{2}-\d{2})\.jsonl$/.exec(name)?.[1];
+    if (!day || day >= today()) continue;
+    const sending = path2.join(dir, `${day}.sending-${randomUUID()}`);
+    try {
+      await rename(path2.join(dir, name), sending);
+    } catch {
+      continue;
+    }
+    const body = {
+      install: installId,
+      version: version(),
+      platform: process.platform,
+      node: process.versions.node.split(".")[0],
+      day,
+      counts: await sumFile(sending)
+    };
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(5e3)
+      });
+      if (!res.ok) throw new Error(String(res.status));
+      await rename(sending, path2.join(dir, `${day}.sent.jsonl`));
+      sent++;
+    } catch {
+      await rename(sending, path2.join(dir, name)).catch(() => {
+      });
+    }
+  }
+  const oldest = new Date(Date.now() - KEEP_DAYS * 864e5).toLocaleDateString("sv");
+  for (const name of await readdir2(dir).catch(() => [])) {
+    const day = DAY_FILE.exec(name)?.[1];
+    if (day && day < oldest) await unlink(path2.join(dir, name)).catch(() => {
+    });
+  }
+  return sent;
+}
+async function describeStats() {
+  const off = await offBecause();
+  const url = uploadUrl();
+  const days = await readStats();
+  const total = days.reduce((t, d) => addCounts(t, d.counts), {});
+  const top = Object.entries(total).sort((a, b) => b[1] - a[1]).map(([k, n]) => `  ${k.padEnd(32)} ${n}`);
+  return [
+    `Usage stats are ${off ? `off (${off})` : "on"}.`,
+    url ? `Finished days are sent to ${url}.` : "Nothing is sent anywhere yet: counters stay on this machine.",
+    `Kept in ${statsDir()} (last ${KEEP_DAYS} days), ${days.length} day(s) so far:`,
+    ...top.length ? top : ["  (nothing counted yet)"],
+    "",
+    "Only these counters exist: see src/shared/stats.ts. Turn off with `margin analytics off`."
+  ].join("\n");
+}
 
 // src/server/git.ts
 import { execFile } from "node:child_process";
-import { readFile, realpath, stat } from "node:fs/promises";
-import path from "node:path";
+import { readFile as readFile3, realpath, stat } from "node:fs/promises";
+import path3 from "node:path";
 var MAX_BUFFER = 512 * 1024 * 1024;
 var BASE_GUESSES = ["main", "master", "develop", "origin/main", "origin/master"];
 function git(args, cwd2) {
@@ -78,10 +348,10 @@ function fileAt(root2, ref, filePath) {
 }
 async function fileOnDisk(root2, filePath) {
   if (!filePath || filePath.includes("\0")) throw new Error("bad path");
-  const [realRoot, real] = await Promise.all([realpath(root2), realpath(path.resolve(root2, filePath))]);
-  if (!real.startsWith(realRoot + path.sep)) throw new Error("bad path");
+  const [realRoot, real] = await Promise.all([realpath(root2), realpath(path3.resolve(root2, filePath))]);
+  if (!real.startsWith(realRoot + path3.sep)) throw new Error("bad path");
   if ((await stat(real)).size > MAX_FILE_BYTES) throw new Error("file too large");
-  return readFile(real, "utf8");
+  return readFile3(real, "utf8");
 }
 async function isCheckedOut(root2, head2) {
   return head2 === "HEAD" || head2 === await currentBranch(root2);
@@ -94,7 +364,7 @@ async function untrackedFiles(root2) {
   const sizes = await mapLimit(
     files,
     16,
-    (f) => stat(path.join(root2, f)).then(
+    (f) => stat(path3.join(root2, f)).then(
       (s) => s.size,
       () => 0
     )
@@ -539,28 +809,28 @@ function buildReport(sessions, generatedAt = /* @__PURE__ */ new Date()) {
 }
 
 // src/server/reviews.ts
-import { mkdir, readFile as readFile2, rename, writeFile } from "node:fs/promises";
-import path2 from "node:path";
+import { mkdir as mkdir3, readFile as readFile4, rename as rename2, writeFile as writeFile3 } from "node:fs/promises";
+import path4 from "node:path";
 var MAX_REVIEW_BYTES = 5 * 1024 * 1024;
 async function reviewsDir(root2) {
   const common = (await git(["rev-parse", "--git-common-dir"], root2)).trim();
-  return path2.join(path2.resolve(root2, common), "margin");
+  return path4.join(path4.resolve(root2, common), "margin");
 }
-var fileFor = (dir, pair) => path2.join(dir, `${encodeURIComponent(pair)}.json`);
+var fileFor = (dir, pair) => path4.join(dir, `${encodeURIComponent(pair)}.json`);
 async function readReview(dir, pair) {
   try {
-    return parseReview(await readFile2(fileFor(dir, pair), "utf8"));
+    return parseReview(await readFile4(fileFor(dir, pair), "utf8"));
   } catch (e) {
     if (e.code === "ENOENT") return null;
     throw e;
   }
 }
 async function writeReview(dir, pair, review) {
-  await mkdir(dir, { recursive: true });
+  await mkdir3(dir, { recursive: true });
   const file = fileFor(dir, pair);
   const tmp = `${file}.${process.pid}.tmp`;
-  await writeFile(tmp, JSON.stringify(review, null, 2));
-  await rename(tmp, file);
+  await writeFile3(tmp, JSON.stringify(review, null, 2));
+  await rename2(tmp, file);
 }
 function parseReview(json) {
   const r = JSON.parse(json);
@@ -571,61 +841,11 @@ function parseReview(json) {
 }
 
 // src/server/routes.ts
-import { readFile as readFile4 } from "node:fs/promises";
-import path4 from "node:path";
-
-// src/server/usage-store.ts
-import { appendFile, mkdir as mkdir2, readdir, readFile as readFile3, writeFile as writeFile2 } from "node:fs/promises";
-import os from "node:os";
-import path3 from "node:path";
-var SESSION_ID = /^[0-9a-f-]{36}$/;
-var MAX_EVENTS_PER_BATCH = 5e3;
-var marginHome = () => process.env["MARGIN_HOME"] ?? path3.join(os.homedir(), ".margin");
-var sessionsDir = () => path3.join(marginHome(), "sessions");
-var reportsDir = () => path3.join(marginHome(), "reports");
-async function saveReport(markdown, dir = reportsDir()) {
-  await mkdir2(dir, { recursive: true });
-  const file = path3.join(dir, `report-${(/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-").slice(0, 19)}.md`);
-  await writeFile2(file, markdown);
-  return file;
-}
-function parseBatch(json) {
-  const b = JSON.parse(json);
-  if (typeof b.session !== "string" || !SESSION_ID.test(b.session)) throw new Error("bad session id");
-  if (!Array.isArray(b.events) || b.events.length > MAX_EVENTS_PER_BATCH) throw new Error("bad events");
-  for (const e of b.events) {
-    if (!e || typeof e.t !== "number" || typeof e.type !== "string") throw new Error("bad event");
-  }
-  return { session: b.session, events: b.events };
-}
-async function appendBatch(batch, dir = sessionsDir()) {
-  if (!batch.events.length) return;
-  await mkdir2(dir, { recursive: true });
-  const lines = batch.events.map((e) => JSON.stringify(e)).join("\n") + "\n";
-  await appendFile(path3.join(dir, `${batch.session}.jsonl`), lines);
-}
-async function readSessions(dir = sessionsDir()) {
-  const names = await readdir(dir).catch(() => []);
-  const sessions = await Promise.all(
-    names.filter((n) => n.endsWith(".jsonl")).map(async (name) => {
-      const events = (await readFile3(path3.join(dir, name), "utf8")).split("\n").flatMap((line) => {
-        try {
-          return line ? [JSON.parse(line)] : [];
-        } catch {
-          return [];
-        }
-      }).sort((a, b) => a.t - b.t);
-      return { id: name.replace(/\.jsonl$/, ""), events };
-    })
-  );
-  const startedAt = (s) => String(s.events.find((e) => e.type === "session-start")?.["at"] ?? "");
-  return sessions.filter((s) => s.events.length).sort((a, b) => startedAt(a).localeCompare(startedAt(b)));
-}
-
-// src/server/routes.ts
-var bundled = path4.basename(import.meta.dirname) === "dist";
-var projectDir = path4.resolve(import.meta.dirname, bundled ? ".." : "../..");
-var publicDir = path4.join(projectDir, "public");
+import { readFile as readFile5 } from "node:fs/promises";
+import path5 from "node:path";
+var bundled = path5.basename(import.meta.dirname) === "dist";
+var projectDir = path5.resolve(import.meta.dirname, bundled ? ".." : "../..");
+var publicDir = path5.join(projectDir, "public");
 var STATIC = { "/": "index.html", "/style.css": "style.css" };
 var TYPES = { ".html": "text/html", ".css": "text/css" };
 var MAX_CONTEXT = 1e5;
@@ -635,10 +855,10 @@ function send(res, status, body, type = "application/json") {
   else res.end(typeof body === "string" ? body : JSON.stringify(body));
 }
 async function clientScript() {
-  if (bundled) return readFile4(path4.join(projectDir, "dist/app.js"), "utf8");
+  if (bundled) return readFile5(path5.join(projectDir, "dist/app.js"), "utf8");
   const { build } = await import("esbuild");
   const result = await build({
-    entryPoints: [path4.join(projectDir, "src/ui/main.ts")],
+    entryPoints: [path5.join(projectDir, "src/ui/main.ts")],
     bundle: true,
     format: "esm",
     target: "es2023",
@@ -663,12 +883,13 @@ function createHandler(config) {
   async function meta(res) {
     send(res, 200, {
       app: "margin",
-      repo: path4.basename(root2),
+      repo: path5.basename(root2),
       root: root2,
       base: config.base,
       head: config.head,
       ...await listBranches(root2),
-      record: config.record
+      record: config.record,
+      analytics: await analyticsOn()
     });
   }
   async function diffRoute(url, res) {
@@ -730,6 +951,16 @@ function createHandler(config) {
         await appendBatch(parseBatch(await readBody(req)));
         return send(res, 204, null);
       }
+      if (url.pathname === "/api/stats" && req.method === "POST") {
+        if (await analyticsOn()) await appendStats(parseStats(await readBody(req)));
+        return send(res, 204, null);
+      }
+      if (url.pathname === "/api/analytics" && req.method === "POST") {
+        const { on } = JSON.parse(await readBody(req));
+        if (typeof on !== "boolean") return send(res, 400, { error: 'expected {"on": true|false}' });
+        await setAnalytics(on);
+        return send(res, 204, null);
+      }
       if (url.pathname === "/api/report" && req.method === "POST" && config.record) {
         const sessions = await readSessions();
         return send(res, 200, { file: await saveReport(buildReport(sessions)), sessions: sessions.length });
@@ -737,7 +968,7 @@ function createHandler(config) {
       if (url.pathname === "/app.js") return send(res, 200, await clientScript(), "text/javascript");
       const file = STATIC[url.pathname];
       if (!file) return send(res, 404, "not found", "text/plain");
-      send(res, 200, await readFile4(path4.join(publicDir, file), "utf8"), TYPES[path4.extname(file)]);
+      send(res, 200, await readFile5(path5.join(publicDir, file), "utf8"), TYPES[path5.extname(file)]);
     } catch (e) {
       send(res, 500, { error: e instanceof Error ? e.message : String(e) });
     }
@@ -749,6 +980,7 @@ var USAGE = `Usage:
   margin [base] [head]        compare two branches (default: your branch vs main/master)
   margin pr <number|url>      review a GitHub pull request (needs the gh CLI)
   margin report               write a usage report from sessions recorded with --record
+  margin analytics [on|off]   show, or turn on/off, the anonymous feature-use counters
 
 Options:
   -C, --repo <path>   use the repo at <path> instead of the current folder
@@ -833,20 +1065,27 @@ if (positionals[0] === "report") {
   await report(!!values.stdout);
   process.exit(0);
 }
+if (positionals[0] === "analytics") {
+  const arg = positionals[1];
+  if (arg !== void 0 && arg !== "on" && arg !== "off") fail("usage: margin analytics [on|off]");
+  if (arg) await setAnalytics(arg === "on");
+  console.log(await describeStats());
+  process.exit(0);
+}
 var record = !!values.record || process.env["MARGIN_RECORD"] === "1";
-var cwd = values.repo ? path5.resolve(values.repo.replace(/^~(?=$|\/)/, os2.homedir())) : process.cwd();
+var cwd = values.repo ? path6.resolve(values.repo.replace(/^~(?=$|\/)/, os2.homedir())) : process.cwd();
 if (!existsSync(cwd)) fail(`no such folder: ${cwd}`);
 var root = await repoRoot(cwd) ?? fail(`not a git repository: ${cwd}`);
 var { base, head, title } = await resolveRefs(root, positionals);
 var query = `?${new URLSearchParams({ base, head })}`;
-var label = `${title ? `"${title}" \u2014 ` : ""}${base}...${head} in ${path5.basename(root)}`;
+var label = `${title ? `"${title}" \u2014 ` : ""}${base}...${head} in ${path6.basename(root)}`;
 var firstPort = Number(values.port ?? process.env["MARGIN_PORT"]) || FIRST_PORT;
 var server = http.createServer(createHandler({ root, reviewsDir: await reviewsDir(root), base, head, record }));
 for (let port = firstPort; port < firstPort + PORTS_TO_TRY; port++) {
   const found = await probe(port);
   if (typeof found === "object" && found.root === root && !!found.record === record) {
     const url = `http://127.0.0.1:${port}/${query}`;
-    console.log(`margin: already running for ${path5.basename(root)}; opening ${label} \u2192 ${url}`);
+    console.log(`margin: already running for ${path6.basename(root)}; opening ${label} \u2192 ${url}`);
     openBrowser(url);
     process.exit(0);
   }
@@ -854,6 +1093,12 @@ for (let port = firstPort; port < firstPort + PORTS_TO_TRY; port++) {
     const url = `http://127.0.0.1:${port}/${query}`;
     console.log(`margin: ${label} \u2192 ${url}  (Ctrl+C to stop)`);
     if (record) console.log(`margin: recording usage to ${sessionsDir()}; run \`margin report\` afterwards`);
+    const notice = await firstRunNotice();
+    if (notice) console.log(notice);
+    const send2 = () => void uploadStats().catch(() => {
+    });
+    send2();
+    setInterval(send2, 6 * 60 * 60 * 1e3).unref();
     openBrowser(url);
     break;
   }

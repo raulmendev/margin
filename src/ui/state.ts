@@ -85,6 +85,7 @@ export const state = {
     branches: [],
     remoteCopies: [],
     record: false,
+    analytics: false,
   } as Meta,
   base: '',
   head: '',

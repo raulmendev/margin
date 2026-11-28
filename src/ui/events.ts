@@ -31,7 +31,7 @@ import {
   whenSaveFails,
 } from './state.ts';
 import { applyFilter } from './tree.ts';
-import { track } from './usage.ts';
+import { setCounting, track } from './usage.ts';
 
 const input = (sel: string): HTMLInputElement => $<HTMLInputElement>(sel);
 
@@ -68,6 +68,7 @@ function bindToolbar(): void {
   reloadOn('#mode', (el) => (prefs.mode = el.value === 'tips' ? 'tips' : 'pr'));
   reloadOn('#ws', (el) => (prefs.ws = el.checked));
   reloadOn('#wt', (el) => (prefs.uncommitted = el.checked));
+  input('#stats').addEventListener('change', (e) => setCounting((e.target as HTMLInputElement).checked));
   // Back from your editor: pick up whatever you changed meanwhile.
   window.addEventListener('focus', refreshIfChanged);
   document.addEventListener('visibilitychange', () => {

@@ -1,37 +1,62 @@
-// Recording mode (`margin --record`): logs what the reader does so a usage report can be built.
-// Off unless the server was started with --record; then a "Recording" badge shows in the header.
+// What the reader does, two ways:
+// - recording (`margin --record`): every event in detail, for a usage report. A "Recording" badge
+//   shows in the header.
+// - usage stats (on unless turned off): the same events boiled down to fixed counters by
+//   `statsFor` in src/shared/stats.ts, never paths, branches, search terms or text.
 
 import type { Meta, ReportResult } from '../shared/api.ts';
+import { addCounts, type Counts, statsFor } from '../shared/stats.ts';
 import type { UsageEvent, UsageEventType, UsageValue } from '../shared/usage.ts';
 import { $, debounce, toast } from './dom.ts';
 import { prefs, state } from './state.ts';
 
 const FLUSH_MS = 4000;
+const STATS_FLUSH_MS = 30_000;
 const SCROLL_SAMPLE_MS = 750;
+const IDLE_MS = 2 * 60_000;
 
-let enabled = false;
+let recording = false;
+let counting = false;
 let session = '';
-let started = 0;
+let started = performance.now();
 let queue: UsageEvent[] = [];
+let counts: Counts = {};
 
 export function track(type: UsageEventType, fields: Record<string, UsageValue | undefined> = {}): void {
-  if (!enabled) return;
+  if (!recording && !counting) return;
   const event: UsageEvent = { t: Math.round(performance.now() - started), type };
   for (const [k, v] of Object.entries(fields)) if (v !== undefined) event[k] = v;
-  queue.push(event);
+  if (recording) queue.push(event);
+  if (counting) addCounts(counts, statsFor(event));
 }
+
+// keepalive lets the last batch go out while the tab is closing.
+const post = (url: string, body: unknown): Promise<unknown> =>
+  fetch(url, {
+    method: 'POST',
+    keepalive: true,
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  }).catch(() => {});
 
 function flush(): Promise<unknown> {
   if (!queue.length) return Promise.resolve();
   const events = queue;
   queue = [];
-  // keepalive lets the last batch go out while the tab is closing.
-  return fetch('/api/usage', {
-    method: 'POST',
-    keepalive: true,
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ session, events }),
-  }).catch(() => {});
+  return post('/api/usage', { session, events });
+}
+
+function flushStats(): void {
+  if (!Object.keys(counts).length) return;
+  void post('/api/stats', { counts });
+  counts = {};
+}
+
+/** Turn the usage stats on or off from the page; the server remembers it for every repo. */
+export function setCounting(on: boolean): void {
+  if (!on) counts = {};
+  counting = on;
+  void post('/api/analytics', { on });
 }
 
 const viewport = (): string => `${innerWidth}x${innerHeight}`;
@@ -73,13 +98,31 @@ function describe(el: Element): { target: string; area: string; interactive: boo
   return { target, area, interactive: true };
 }
 
-export function startRecording(meta: Meta): void {
-  if (!meta.record) return;
-  enabled = true;
+const PASTE_TARGETS: [string, string][] = [
+  ['.note-editor', 'note-editor'],
+  ['#summary', 'summary'],
+  ['#q', 'search'],
+  ['#filter', 'filter'],
+  ['#head, #base', 'branch'],
+];
+
+/** How much text is selected, in the page or in the focused text box. */
+function selectedChars(): number {
+  const el = document.activeElement;
+  if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)
+    return Math.abs((el.selectionEnd ?? 0) - (el.selectionStart ?? 0));
+  return document.getSelection()?.toString().length ?? 0;
+}
+
+export function startTracking(meta: Meta): void {
+  recording = meta.record;
+  counting = meta.analytics;
   session = crypto.randomUUID();
   started = performance.now();
-  $('#recording').hidden = false;
-
+  $<HTMLInputElement>('#stats').checked = meta.analytics;
+  // Listeners go in either way, so stats can be turned on from the page; track() drops events when off.
+  bindCounting();
+  if (recording) startRecording();
   track('session-start', {
     at: new Date().toISOString(),
     repo: meta.repo,
@@ -91,7 +134,9 @@ export function startRecording(meta: Meta): void {
     mode: prefs.mode,
     ws: prefs.ws,
   });
+}
 
+function bindCounting(): void {
   document.addEventListener(
     'click',
     (e) => {
@@ -104,6 +149,34 @@ export function startRecording(meta: Meta): void {
     },
     { capture: true },
   );
+  document.addEventListener('copy', () => {
+    const from = document.getSelection()?.anchorNode;
+    const el = from instanceof Element ? from : (from?.parentElement ?? document.activeElement);
+    track('copy', { area: el ? describe(el).area : 'page', chars: selectedChars() });
+  });
+  document.addEventListener('paste', (e) => {
+    const el = e.target instanceof Element ? e.target : null;
+    const target = PASTE_TARGETS.find(([sel]) => el?.closest(sel))?.[1] ?? 'other';
+    track('paste', { target, chars: e.clipboardData?.getData('text').length ?? 0 });
+  });
+  // A minute counts as active when the tab is visible and you did something in the last two.
+  let lastInput = performance.now();
+  for (const type of ['pointerdown', 'keydown', 'wheel'])
+    addEventListener(type, () => (lastInput = performance.now()), { passive: true, capture: true });
+  setInterval(() => {
+    if (document.visibilityState === 'visible' && performance.now() - lastInput < IDLE_MS) track('active-minute');
+  }, 60_000);
+  addEventListener('error', (e) => track('error', { message: e.message, where: `${e.filename}:${e.lineno}` }));
+  addEventListener('unhandledrejection', (e) => track('error', { message: String(e.reason), where: 'promise' }));
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushStats();
+  });
+  addEventListener('pagehide', flushStats);
+  setInterval(flushStats, STATS_FLUSH_MS);
+}
+
+function startRecording(): void {
+  $('#recording').hidden = false;
 
   let lastSample = 0;
   $('#files').addEventListener(
@@ -131,8 +204,6 @@ export function startRecording(meta: Meta): void {
     'resize',
     debounce(() => track('resize', { viewport: viewport() }), 500),
   );
-  addEventListener('error', (e) => track('error', { message: e.message, where: `${e.filename}:${e.lineno}` }));
-  addEventListener('unhandledrejection', (e) => track('error', { message: String(e.reason), where: 'promise' }));
   addEventListener('pagehide', () => void flush());
   setInterval(() => void flush(), FLUSH_MS);
   bindReportMenu();

@@ -196,6 +196,12 @@ kbd {
   background: none;
   color: var(--text);
 }
+/* Small print at the bottom of a menu. */
+.menu-row.fine {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 11.5px;
+}
 /* "View" shows a dot when a setting differs from the defaults, so hidden settings never surprise. */
 #viewBtn.changed::after {
   content: '';

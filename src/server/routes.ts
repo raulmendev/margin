@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import type { ApiError, Meta, ReportResult, Review, Uncommitted } from '../shared/api.ts';
+import { analyticsOn, appendStats, parseStats, setAnalytics } from './analytics.ts';
 import { diff, fileAt, fileOnDisk, isCheckedOut, isValidRef, listBranches, uncommittedPaths } from './git.ts';
 import { MAX_REVIEW_BYTES, parseReview, readReview, writeReview } from './reviews.ts';
 import { buildReport } from './report.ts';
@@ -70,6 +71,7 @@ export function createHandler(config: AppConfig) {
       head: config.head,
       ...(await listBranches(root)),
       record: config.record,
+      analytics: await analyticsOn(),
     });
   }
 
@@ -136,6 +138,16 @@ export function createHandler(config: AppConfig) {
       }
       if (url.pathname === '/api/usage' && req.method === 'POST' && config.record) {
         await appendBatch(parseBatch(await readBody(req)));
+        return send(res, 204, null);
+      }
+      if (url.pathname === '/api/stats' && req.method === 'POST') {
+        if (await analyticsOn()) await appendStats(parseStats(await readBody(req)));
+        return send(res, 204, null);
+      }
+      if (url.pathname === '/api/analytics' && req.method === 'POST') {
+        const { on } = JSON.parse(await readBody(req)) as { on?: unknown };
+        if (typeof on !== 'boolean') return send(res, 400, { error: 'expected {"on": true|false}' });
+        await setAnalytics(on);
         return send(res, 204, null);
       }
       if (url.pathname === '/api/report' && req.method === 'POST' && config.record) {

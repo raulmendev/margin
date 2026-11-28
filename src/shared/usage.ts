@@ -25,6 +25,9 @@ export type UsageEventType =
   | 'click' // target, area, interactive, x, y, selected (characters of text selected, if the click selected text)
   | 'key' // key, via: shortcut | search
   | 'scroll' // top, height, viewport, file
+  | 'copy' // area, chars (how much was copied, never what)
+  | 'paste' // target: note-editor | summary | search | filter | branch | other, chars
+  | 'active-minute' // a minute with the tab visible and some input in the last two
   // navigation and reading
   | 'file-focus' // path, add, del, collapsed, index, onScreen (files in view at the time)
   | 'refs' // base, head, via: input | swap | picker

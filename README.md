@@ -1,7 +1,8 @@
 # Margin
 
 Compare two git branches in your browser, and leave notes in the margin for whoever reads them next.
-Everything runs locally: nothing leaves your machine.
+Everything runs locally: your code, file names, branches and notes never leave your machine.
+Margin does count which of its features get used; see [Usage stats](#usage-stats).
 
 ![Margin showing a branch diff: file tree with a viewed tick, changed words highlighted, and a note on a line](docs/screenshot.png)
 
@@ -60,6 +61,27 @@ By default it shows what the branch changed since it split off, like a PR. Switc
 restarts and browser changes, and git never commits them. `margin pr` uses the PR's remote branch
 names, so your notes stay with the PR as it gets new commits.
 
+## Usage stats
+
+Margin counts which of its features you use, so we can tell what helps and what gets in the way.
+It's on by default and easy to turn off:
+
+```bash
+margin analytics        # what's counted so far, and whether it's on
+margin analytics off    # or set MARGIN_ANALYTICS=0, or DO_NOT_TRACK=1
+```
+
+Or untick "Share anonymous feature-use counts" in the **View** menu.
+
+What's counted is a fixed list of counters, such as "marked viewed with `x`: 4", "copied from the
+diff: 2 times, 130 characters", "clicked the swap button: 1", "search with no matches: 1" or
+"active minutes: 12". Every counter name is listed in `src/shared/stats.ts`, and anything else is
+rejected. Code, file names, repo and branch names, search terms, note text and anything you copy
+or paste are never counted, only how often and how much.
+
+Counts are kept per day in `~/.margin/stats/`. Once a day is over, its totals are sent with a
+random install id, Margin's version, your OS and Node version. Nothing else identifies you.
+
 ## Recording how you use it
 
 To find out what works and what gets in the way, start Margin with `--record` (or set `MARGIN_RECORD=1`):
@@ -104,13 +126,13 @@ which is committed so that installing needs no build step and no dependencies.
 ```
 src/
   server/      cli.ts · git.ts · pr.ts · reviews.ts (notes on disk) · routes.ts (HTTP)
-               usage-store.ts · report.ts (recording and the usage report)
+               usage-store.ts · report.ts (recording and the usage report) · analytics.ts
   diff/        parse.ts · change-blocks.ts · word-diff.ts · prepare.ts
                expand.ts (showing hidden lines)                          — pure, unit-tested
   highlight/   languages.ts (data) · tokenizer.ts                        — pure, unit-tested
   ui/          main.ts (entry) · state.ts · actions.ts · events.ts · render.ts · tree.ts
                search.ts · notes.ts · highlights.ts · navigation.ts · markup.ts · dom.ts · usage.ts
-  shared/      api.ts (server ↔ page types) · usage.ts (recorded events) · html.ts
+  shared/      api.ts (server ↔ page types) · usage.ts (recorded events) · stats.ts (usage counters) · html.ts
 scripts/       build.ts
 public/        index.html · style.css
 docs/          screenshot.png

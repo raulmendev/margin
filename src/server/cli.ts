@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import type { Meta } from '../shared/api.ts';
+import { describeStats, firstRunNotice, setAnalytics, uploadStats } from './analytics.ts';
 import { currentBranch, guessBase, isValidRef, repoRoot } from './git.ts';
 import { prRefs } from './pr.ts';
 import { buildReport } from './report.ts';
@@ -19,6 +20,7 @@ const USAGE = `Usage:
   margin [base] [head]        compare two branches (default: your branch vs main/master)
   margin pr <number|url>      review a GitHub pull request (needs the gh CLI)
   margin report               write a usage report from sessions recorded with --record
+  margin analytics [on|off]   show, or turn on/off, the anonymous feature-use counters
 
 Options:
   -C, --repo <path>   use the repo at <path> instead of the current folder
@@ -113,6 +115,13 @@ if (positionals[0] === 'report') {
   await report(!!values.stdout);
   process.exit(0);
 }
+if (positionals[0] === 'analytics') {
+  const arg = positionals[1];
+  if (arg !== undefined && arg !== 'on' && arg !== 'off') fail('usage: margin analytics [on|off]');
+  if (arg) await setAnalytics(arg === 'on');
+  console.log(await describeStats());
+  process.exit(0);
+}
 const record = !!values.record || process.env['MARGIN_RECORD'] === '1';
 
 // The shell expands "~" in `-C ~/x` but not in `--repo=~/x`, so handle it here too.
@@ -139,6 +148,12 @@ for (let port = firstPort; port < firstPort + PORTS_TO_TRY; port++) {
     const url = `http://127.0.0.1:${port}/${query}`;
     console.log(`margin: ${label} → ${url}  (Ctrl+C to stop)`);
     if (record) console.log(`margin: recording usage to ${sessionsDir()}; run \`margin report\` afterwards`);
+    const notice = await firstRunNotice();
+    if (notice) console.log(notice);
+    // Send finished days now and then while the server runs; failures are retried next time.
+    const send = (): void => void uploadStats().catch(() => {});
+    send();
+    setInterval(send, 6 * 60 * 60 * 1000).unref();
     openBrowser(url);
     break;
   }

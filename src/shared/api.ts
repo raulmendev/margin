@@ -12,6 +12,8 @@ export interface Meta {
   remoteCopies: string[];
   /** Started with --record: the page logs usage for `margin report`. */
   record: boolean;
+  /** Anonymous usage counters are on (see src/shared/stats.ts). */
+  analytics: boolean;
 }
 
 /** POST /api/report: a report written from every recorded session, including this one. */
