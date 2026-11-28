@@ -153,7 +153,10 @@ function bounces(sessions: Session[]): Map<string, number> {
     for (let i = 2; i < focus.length; i++) {
       const [a, b, c] = [focus[i - 2]!, focus[i - 1]!, focus[i]!];
       const stay = c.t - b.t;
+      // With several small files on screen at once, "current" flips as you scroll: not a decision.
+      const crowded = num(b['onScreen']) > 1 || num(c['onScreen']) > 1;
       if (
+        !crowded &&
         a['path'] === c['path'] &&
         a['path'] !== b['path'] &&
         stay >= BOUNCE_MIN_STAY_MS &&

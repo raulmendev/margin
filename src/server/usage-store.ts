@@ -1,7 +1,7 @@
 // Where recorded sessions live: ~/.margin/sessions/<session>.jsonl, one event per line.
 // Kept outside any repo so one report can cover every repo you reviewed in.
 
-import { appendFile, mkdir, readdir, readFile } from 'node:fs/promises';
+import { appendFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { UsageBatch, UsageEvent } from '../shared/usage.ts';
@@ -12,6 +12,14 @@ const MAX_EVENTS_PER_BATCH = 5000;
 export const marginHome = (): string => process.env['MARGIN_HOME'] ?? path.join(os.homedir(), '.margin');
 export const sessionsDir = (): string => path.join(marginHome(), 'sessions');
 export const reportsDir = (): string => path.join(marginHome(), 'reports');
+
+/** Save a report as ~/.margin/reports/report-<time>.md and return its path. */
+export async function saveReport(markdown: string, dir = reportsDir()): Promise<string> {
+  await mkdir(dir, { recursive: true });
+  const file = path.join(dir, `report-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}.md`);
+  await writeFile(file, markdown);
+  return file;
+}
 
 export interface Session {
   id: string;

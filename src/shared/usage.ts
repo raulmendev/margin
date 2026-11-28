@@ -25,7 +25,7 @@ export type UsageEventType =
   | 'key' // key, via: shortcut | search
   | 'scroll' // top, height, viewport, file
   // navigation and reading
-  | 'file-focus' // path, add, del, collapsed, index
+  | 'file-focus' // path, add, del, collapsed, index, onScreen (files in view at the time)
   | 'refs' // base, head, via: input | swap | picker
   | 'setting' // name, value
   | 'view' // view
@@ -46,7 +46,8 @@ export type UsageEventType =
   | 'notes-export' // how: copy | download, notes
   | 'notes-clear' // notes
   | 'copy-path' // path
-  | 'help';
+  | 'help'
+  | 'report'; // created the usage report from the page
 
 export interface UsageBatch {
   session: string;

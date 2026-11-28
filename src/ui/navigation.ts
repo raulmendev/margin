@@ -6,11 +6,15 @@ import { track } from './usage.ts';
 
 export function trackCurrent(): void {
   const vis = visibleFiles();
-  const top = $('#files').getBoundingClientRect().top + 40;
+  const box = $('#files').getBoundingClientRect();
+  const top = box.top + 40;
   let cur = vis[0]?.i ?? -1;
+  let onScreen = 0;
   for (const f of vis) {
-    if (f.sec.getBoundingClientRect().top > top) break;
-    cur = f.i;
+    const r = f.sec.getBoundingClientRect();
+    if (r.top > box.bottom) break;
+    if (r.bottom > box.top) onScreen++;
+    if (r.top <= top) cur = f.i;
   }
   if (cur === state.current) return;
   const prev = state.files[state.current];
@@ -19,7 +23,8 @@ export function trackCurrent(): void {
   state.current = cur;
   const f = state.files[cur];
   if (!f) return;
-  track('file-focus', { path: f.path, add: f.add, del: f.del, collapsed: f.collapsed, index: f.i });
+  // onScreen > 1 means several files were in view: the "current" one is then a guess.
+  track('file-focus', { path: f.path, add: f.add, del: f.del, collapsed: f.collapsed, index: f.i, onScreen });
   f.sec.classList.add('current');
   f.item.setAttribute('aria-current', 'true');
   f.item.scrollIntoView({ block: 'nearest' });

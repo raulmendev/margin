@@ -1,9 +1,9 @@
 // Recording mode (`margin --record`): logs what the reader does so a usage report can be built.
 // Off unless the server was started with --record; then a "Recording" badge shows in the header.
 
-import type { Meta } from '../shared/api.ts';
+import type { Meta, ReportResult } from '../shared/api.ts';
 import type { UsageEvent, UsageEventType, UsageValue } from '../shared/usage.ts';
-import { $, debounce } from './dom.ts';
+import { $, debounce, toast } from './dom.ts';
 import { prefs, state } from './state.ts';
 
 const FLUSH_MS = 4000;
@@ -21,12 +21,12 @@ export function track(type: UsageEventType, fields: Record<string, UsageValue | 
   queue.push(event);
 }
 
-function flush(): void {
-  if (!queue.length) return;
+function flush(): Promise<unknown> {
+  if (!queue.length) return Promise.resolve();
   const events = queue;
   queue = [];
   // keepalive lets the last batch go out while the tab is closing.
-  void fetch('/api/usage', {
+  return fetch('/api/usage', {
     method: 'POST',
     keepalive: true,
     headers: { 'content-type': 'application/json' },
@@ -125,7 +125,7 @@ export function startRecording(meta: Meta): void {
 
   document.addEventListener('visibilitychange', () => {
     track('visibility', { state: document.visibilityState });
-    if (document.visibilityState === 'hidden') flush();
+    if (document.visibilityState === 'hidden') void flush();
   });
   addEventListener(
     'resize',
@@ -133,6 +133,25 @@ export function startRecording(meta: Meta): void {
   );
   addEventListener('error', (e) => track('error', { message: e.message, where: `${e.filename}:${e.lineno}` }));
   addEventListener('unhandledrejection', (e) => track('error', { message: String(e.reason), where: 'promise' }));
-  addEventListener('pagehide', flush);
-  setInterval(flush, FLUSH_MS);
+  addEventListener('pagehide', () => void flush());
+  setInterval(() => void flush(), FLUSH_MS);
+  bindReportMenu();
+}
+
+/** The Recording badge opens a menu that writes the usage report from the page. */
+function bindReportMenu(): void {
+  const result = $('#reportResult');
+  $('#makeReport').addEventListener('click', async () => {
+    track('report');
+    await flush(); // include this session up to now
+    const res = await fetch('/api/report', { method: 'POST' });
+    if (!res.ok) return toast("Couldn't create the report");
+    const { file, sessions } = (await res.json()) as ReportResult;
+    $('#reportPath').textContent = file;
+    result.hidden = false;
+    toast(`Report from ${sessions} session${sessions === 1 ? '' : 's'} saved`);
+  });
+  $('#copyReportPath').addEventListener('click', () => {
+    void navigator.clipboard.writeText($('#reportPath').textContent ?? '').then(() => toast('Path copied'));
+  });
 }

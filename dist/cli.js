@@ -224,7 +224,8 @@ function bounces(sessions) {
     for (let i = 2; i < focus.length; i++) {
       const [a, b, c] = [focus[i - 2], focus[i - 1], focus[i]];
       const stay = c.t - b.t;
-      if (a["path"] === c["path"] && a["path"] !== b["path"] && stay >= BOUNCE_MIN_STAY_MS && stay <= BOUNCE_WINDOW_MS) {
+      const crowded = num(b["onScreen"]) > 1 || num(c["onScreen"]) > 1;
+      if (!crowded && a["path"] === c["path"] && a["path"] !== b["path"] && stay >= BOUNCE_MIN_STAY_MS && stay <= BOUNCE_WINDOW_MS) {
         const key = str(a["path"]);
         found.set(key, (found.get(key) ?? 0) + 1);
       }
@@ -503,7 +504,7 @@ import { readFile as readFile3 } from "node:fs/promises";
 import path3 from "node:path";
 
 // src/server/usage-store.ts
-import { appendFile, mkdir as mkdir2, readdir, readFile as readFile2 } from "node:fs/promises";
+import { appendFile, mkdir as mkdir2, readdir, readFile as readFile2, writeFile as writeFile2 } from "node:fs/promises";
 import os from "node:os";
 import path2 from "node:path";
 var SESSION_ID = /^[0-9a-f-]{36}$/;
@@ -511,6 +512,12 @@ var MAX_EVENTS_PER_BATCH = 5e3;
 var marginHome = () => process.env["MARGIN_HOME"] ?? path2.join(os.homedir(), ".margin");
 var sessionsDir = () => path2.join(marginHome(), "sessions");
 var reportsDir = () => path2.join(marginHome(), "reports");
+async function saveReport(markdown, dir = reportsDir()) {
+  await mkdir2(dir, { recursive: true });
+  const file = path2.join(dir, `report-${(/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-").slice(0, 19)}.md`);
+  await writeFile2(file, markdown);
+  return file;
+}
 function parseBatch(json) {
   const b = JSON.parse(json);
   if (typeof b.session !== "string" || !SESSION_ID.test(b.session)) throw new Error("bad session id");
@@ -641,6 +648,10 @@ function createHandler(config) {
         await appendBatch(parseBatch(await readBody(req)));
         return send(res, 204, null);
       }
+      if (url.pathname === "/api/report" && req.method === "POST" && config.record) {
+        const sessions = await readSessions();
+        return send(res, 200, { file: await saveReport(buildReport(sessions)), sessions: sessions.length });
+      }
       if (url.pathname === "/app.js") return send(res, 200, await clientScript(), "text/javascript");
       const file = STATIC[url.pathname];
       if (!file) return send(res, 404, "not found", "text/plain");
@@ -652,7 +663,6 @@ function createHandler(config) {
 }
 
 // src/server/cli.ts
-import { mkdir as mkdir3, writeFile as writeFile2 } from "node:fs/promises";
 var USAGE = `Usage:
   margin [base] [head]        compare two branches (default: your branch vs main/master)
   margin pr <number|url>      review a GitHub pull request (needs the gh CLI)
@@ -729,9 +739,7 @@ async function report(toStdout) {
   const sessions = await readSessions();
   const markdown = buildReport(sessions);
   if (toStdout) return void process.stdout.write(markdown);
-  await mkdir3(reportsDir(), { recursive: true });
-  const file = path4.join(reportsDir(), `report-${(/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-").slice(0, 19)}.md`);
-  await writeFile2(file, markdown);
+  const file = await saveReport(markdown);
   console.log(`margin: report from ${sessions.length} session(s) in ${sessionsDir()} \u2192 ${file}`);
 }
 var { values, positionals } = readArgs();

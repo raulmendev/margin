@@ -62,6 +62,7 @@ To find out what works and what gets in the way, start Margin with `--record` (o
 ```bash
 margin --record          # a red "● Recording" badge shows in the header
 margin report            # writes ~/.margin/reports/report-<time>.md
+                         # (or click the badge → Create usage report)
 margin report --stdout   # or prints it
 ```
 

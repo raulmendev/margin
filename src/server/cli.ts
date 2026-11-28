@@ -13,8 +13,7 @@ import { prRefs } from './pr.ts';
 import { buildReport } from './report.ts';
 import { reviewsDir } from './reviews.ts';
 import { createHandler } from './routes.ts';
-import { readSessions, reportsDir, sessionsDir } from './usage-store.ts';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { readSessions, saveReport, sessionsDir } from './usage-store.ts';
 
 const USAGE = `Usage:
   margin [base] [head]        compare two branches (default: your branch vs main/master)
@@ -101,9 +100,7 @@ async function report(toStdout: boolean): Promise<void> {
   const sessions = await readSessions();
   const markdown = buildReport(sessions);
   if (toStdout) return void process.stdout.write(markdown);
-  await mkdir(reportsDir(), { recursive: true });
-  const file = path.join(reportsDir(), `report-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}.md`);
-  await writeFile(file, markdown);
+  const file = await saveReport(markdown);
   console.log(`margin: report from ${sessions.length} session(s) in ${sessionsDir()} → ${file}`);
 }
 

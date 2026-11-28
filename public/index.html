@@ -14,13 +14,18 @@
     <header class="top">
       <div class="brand">
         <strong>Margin</strong> <span id="repo"></span>
-        <span
-          id="recording"
-          class="recording"
-          hidden
-          title="Started with --record: clicks, scrolls and actions are logged locally for margin report"
-          >● Recording</span
-        >
+        <button id="recording" class="recording" hidden popovertarget="recordingMenu">● Recording</button>
+        <div id="recordingMenu" popover>
+          <p>
+            Margin is recording what you click, scroll and do on this page (never code or note text), to
+            <code>~/.margin/sessions</code>.
+          </p>
+          <button id="makeReport" class="primary">Create usage report</button>
+          <div id="reportResult" hidden>
+            <p>Report saved to <code id="reportPath"></code></p>
+            <button id="copyReportPath">Copy path</button>
+          </div>
+        </div>
       </div>
 
       <div class="refs">

@@ -12,6 +12,12 @@ export interface Meta {
   record: boolean;
 }
 
+/** POST /api/report: a report written from every recorded session, including this one. */
+export interface ReportResult {
+  file: string;
+  sessions: number;
+}
+
 export interface ApiError {
   error: string;
 }

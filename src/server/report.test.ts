@@ -90,6 +90,21 @@ describe('buildReport', () => {
     expect(r).toContain('(selected 42 chars)');
   });
 
+  it("doesn't call it coming back when several files were on screen at once", () => {
+    const r = buildReport([
+      {
+        id: SESSION.id,
+        events: [
+          ev(0, 'session-start', { at: '2026-11-27T10:00:00.000Z', repo: 'shop' }),
+          ev(1000, 'file-focus', { path: 'a.ts', onScreen: 3 }),
+          ev(3000, 'file-focus', { path: 'b.ts', onScreen: 3 }),
+          ev(5000, 'file-focus', { path: 'a.ts', onScreen: 3 }),
+        ],
+      },
+    ]);
+    expect(r).toMatch(/Came straight back to a file\*\* \(A→B→A within 30s\): none/);
+  });
+
   it('says what to do when nothing has been recorded', () => {
     expect(buildReport([])).toContain('No sessions recorded yet');
   });

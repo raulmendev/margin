@@ -1,10 +1,11 @@
 import { readFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
-import type { ApiError, Meta, Review } from '../shared/api.ts';
+import type { ApiError, Meta, ReportResult, Review } from '../shared/api.ts';
 import { diff, fileAt, isValidRef, listBranches } from './git.ts';
 import { MAX_REVIEW_BYTES, parseReview, readReview, writeReview } from './reviews.ts';
-import { appendBatch, parseBatch } from './usage-store.ts';
+import { buildReport } from './report.ts';
+import { appendBatch, parseBatch, readSessions, saveReport } from './usage-store.ts';
 
 // Installed, this file is bundled into dist/cli.js next to a prebuilt dist/app.js.
 // In development it runs from src/server, and the page script is bundled on each request.
@@ -23,7 +24,7 @@ export interface AppConfig {
   record: boolean;
 }
 
-type Body = string | Meta | Review | ApiError | null;
+type Body = string | Meta | Review | ReportResult | ApiError | null;
 
 function send(res: ServerResponse, status: number, body: Body, type = 'application/json'): void {
   res.writeHead(status, { 'content-type': `${type}; charset=utf-8`, 'cache-control': 'no-store' });
@@ -123,6 +124,10 @@ export function createHandler(config: AppConfig) {
       if (url.pathname === '/api/usage' && req.method === 'POST' && config.record) {
         await appendBatch(parseBatch(await readBody(req)));
         return send(res, 204, null);
+      }
+      if (url.pathname === '/api/report' && req.method === 'POST' && config.record) {
+        const sessions = await readSessions();
+        return send(res, 200, { file: await saveReport(buildReport(sessions)), sessions: sessions.length });
       }
       if (url.pathname === '/app.js') return send(res, 200, await clientScript(), 'text/javascript');
       const file = STATIC[url.pathname];
