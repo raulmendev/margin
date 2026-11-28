@@ -3,6 +3,8 @@
 Compare two git branches in your browser, and leave notes in the margin for whoever reads them next.
 Everything runs locally: nothing leaves your machine.
 
+![Margin showing a branch diff: file tree with a viewed tick, changed words highlighted, and a note on a line](docs/screenshot.png)
+
 ## Install
 
 ```bash
@@ -27,6 +29,10 @@ margin -C ~/code/my-repo     # a repo somewhere else
 
 Your browser opens on the diff. On `main` itself, it asks which branch to review.
 Running `margin` again for the same repo reuses the open server and just opens a new tab.
+
+The server listens on 127.0.0.1, port 4747 by default, or the next free one; pick another with
+`-p <port>` (or `MARGIN_PORT`). `margin pr` runs `git fetch` for the PR's branches, which updates
+your `origin/…` branches; nothing else Margin does changes your repo. `margin --help` lists every option.
 
 ## What you get
 
@@ -76,6 +82,8 @@ and cancelled, slow loads, errors) and a timeline of each session. Hand it to Cl
 
 ## Development
 
+Needs Node 22.18+ (development runs the TypeScript directly; the installed tool only needs 20.11+).
+
 ```bash
 git clone git@github.com:raulmendev/margin.git && cd margin && npm install
 npm run dev -- -C ~/code/some-repo   # runs from src/: edit, then refresh the page
@@ -91,11 +99,13 @@ which is committed so that installing needs no build step and no dependencies.
 src/
   server/      cli.ts · git.ts · pr.ts · reviews.ts (notes on disk) · routes.ts (HTTP)
                usage-store.ts · report.ts (recording and the usage report)
-  diff/        parse.ts · change-blocks.ts · word-diff.ts · prepare.ts   — pure, unit-tested
+  diff/        parse.ts · change-blocks.ts · word-diff.ts · prepare.ts
+               expand.ts (showing hidden lines)                          — pure, unit-tested
   highlight/   languages.ts (data) · tokenizer.ts                        — pure, unit-tested
   ui/          main.ts (entry) · state.ts · actions.ts · events.ts · render.ts · tree.ts
                search.ts · notes.ts · highlights.ts · navigation.ts · markup.ts · dom.ts · usage.ts
   shared/      api.ts (server ↔ page types) · usage.ts (recorded events) · html.ts
 scripts/       build.ts
 public/        index.html · style.css
+docs/          screenshot.png
 ```
