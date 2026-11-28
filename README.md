@@ -6,8 +6,11 @@ Everything runs locally: nothing leaves your machine.
 ## Install
 
 ```bash
-npm i -g github:raulmendev/margin
+npm i -g --install-links github:raulmendev/margin
 ```
+
+`--install-links` makes npm copy the package instead of linking to a temporary clone it then deletes.
+Run the same command again to update.
 
 Needs Node 20.11+ and git. `margin pr` also needs the [GitHub CLI](https://cli.github.com).
 
