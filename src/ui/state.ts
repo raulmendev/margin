@@ -38,6 +38,8 @@ interface Prefs {
   ctx: string;
   mode: CompareMode;
   ws: boolean;
+  /** Show uncommitted changes when the branch under review is the one checked out. */
+  uncommitted: boolean;
 }
 
 // Page settings stay in the browser. Kept from the tool's first name so saved settings still load.
@@ -48,6 +50,7 @@ export const prefs: Prefs = {
   ctx: '3',
   mode: 'pr',
   ws: false,
+  uncommitted: true,
   ...(JSON.parse(localStorage.getItem(STORAGE_PREFIX + 'prefs') ?? '{}') as Partial<Prefs>),
 };
 export const savePrefs = (): void => localStorage.setItem(STORAGE_PREFIX + 'prefs', JSON.stringify(prefs));
@@ -59,6 +62,14 @@ export const state = {
   /** The pair currently on screen, so a reload of the same pair can keep what was collapsed. */
   loadedPair: null as string | null,
   files: [] as FileView[],
+  /** The branch under review is checked out here, so it can have uncommitted changes. */
+  checkedOut: false,
+  /** Paths with uncommitted changes, when those are part of the diff on screen; null otherwise. */
+  uncommitted: null as Set<string> | null,
+  /** What the diff on screen was built from, to tell whether a refresh found anything new. */
+  shown: '',
+  /** Each file's diff as loaded, to spot files that changed after you marked them viewed. */
+  sigs: new Map<string, string>(),
   viewed: new Set<string>(),
   notes: [] as Note[],
   summary: '',

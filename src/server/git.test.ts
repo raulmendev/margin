@@ -1,9 +1,20 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { currentBranch, diff, guessBase, isSafeRef, isValidRef, listBranches, repoRoot } from './git.ts';
+import {
+  currentBranch,
+  diff,
+  fileOnDisk,
+  guessBase,
+  isCheckedOut,
+  isSafeRef,
+  isValidRef,
+  listBranches,
+  repoRoot,
+  uncommittedPaths,
+} from './git.ts';
 
 describe('isSafeRef', () => {
   it('rejects values git could read as options or that are not refs', () => {
@@ -53,5 +64,49 @@ describe('against a real repository', () => {
 
   it('returns null outside a repository', async () => {
     expect(await repoRoot(tmpdir())).toBeNull();
+  });
+
+  describe('with uncommitted changes', () => {
+    const opts = { base: 'main', head: 'feature', mode: 'pr' as const, context: 3, ignoreWhitespace: false };
+    beforeAll(() => {
+      writeFileSync(path.join(dir, 'a.txt'), 'one\ntwo\nthree\n');
+      writeFileSync(path.join(dir, 'new.txt'), 'brand new\n');
+      writeFileSync(path.join(dir, '.gitignore'), 'ignored.txt\n');
+      writeFileSync(path.join(dir, 'ignored.txt'), 'secret\n');
+    });
+    afterAll(() => {
+      run('checkout', '--', 'a.txt');
+      for (const f of ['new.txt', '.gitignore', 'ignored.txt']) unlinkSync(path.join(dir, f));
+    });
+
+    it('belong to the branch that is checked out', async () => {
+      expect(await isCheckedOut(dir, 'feature')).toBe(true);
+      expect(await isCheckedOut(dir, 'HEAD')).toBe(true);
+      expect(await isCheckedOut(dir, 'main')).toBe(false);
+    });
+
+    it('lists edited and new files, not ignored ones', async () => {
+      expect((await uncommittedPaths(dir)).sort()).toEqual(['.gitignore', 'a.txt', 'new.txt']);
+    });
+
+    it('leaves them out unless asked', async () => {
+      const patch = await diff(dir, opts);
+      expect(patch).not.toContain('+three');
+      expect(patch).not.toContain('new.txt');
+    });
+
+    it('diffs to the files on disk, with untracked files as added', async () => {
+      const patch = await diff(dir, { ...opts, worktree: true });
+      expect(patch).toContain('+two');
+      expect(patch).toContain('+three');
+      expect(patch).toMatch(/diff --git a\/new\.txt b\/new\.txt\nnew file mode/);
+      expect(patch).toContain('+brand new');
+      expect(patch).not.toContain('b/ignored.txt');
+    });
+
+    it('reads files from disk, never outside the repo', async () => {
+      expect(await fileOnDisk(dir, 'new.txt')).toBe('brand new\n');
+      await expect(fileOnDisk(dir, '../../etc/hosts')).rejects.toThrow();
+    });
   });
 });

@@ -1,10 +1,12 @@
 // Things the reader does that touch several parts of the page at once.
 
 import { parsePatch } from '../diff/parse.ts';
-import type { ApiError } from '../shared/api.ts';
+import type { DiffFile } from '../diff/types.ts';
+import type { ApiError, Uncommitted } from '../shared/api.ts';
 import { esc } from '../shared/html.ts';
-import { $, $$ } from './dom.ts';
+import { $, $$, toast } from './dom.ts';
 import { goToFile, trackCurrent } from './navigation.ts';
+import { editorOpen } from './notes.ts';
 import { renderAll, setCollapsed } from './render.ts';
 import { runSearch } from './search.ts';
 import {
@@ -42,22 +44,59 @@ function showBranchPicker(): void {
   $<HTMLInputElement>('#head').focus();
 }
 
-export async function loadDiff(): Promise<void> {
+/** Which paths have uncommitted changes, if the branch under review is checked out here. */
+async function fetchUncommitted(): Promise<string[] | null> {
+  const res = await fetch(`/api/uncommitted?${new URLSearchParams({ head: state.head })}`);
+  return res.ok ? ((await res.json()) as Uncommitted).paths : null;
+}
+
+/** A file's diff as text, to tell whether it changed between two loads. */
+const signature = (f: DiffFile): string =>
+  `${f.status} ${f.oldPath}\n${f.hunks.flatMap((h) => h.lines.map((l) => l.t[0] + l.text)).join('\n')}`;
+
+function showUncommittedTag(): void {
+  const n = state.uncommitted?.size ?? 0;
+  const tag = $('#wtTag');
+  tag.hidden = n === 0;
+  tag.title = `Includes ${n} file${n === 1 ? '' : 's'} with changes you haven't committed yet`;
+}
+
+/**
+ * Load the diff for the branches in the toolbar. `refresh` is a quiet re-check after you come back
+ * to the tab: nothing happens unless the files changed, and then you keep your place.
+ */
+export async function loadDiff({ refresh = false } = {}): Promise<void> {
   const main = $('#files');
   history.replaceState(null, '', `?${new URLSearchParams({ base: state.base, head: state.head })}`);
-  if (state.base === state.head) return showBranchPicker();
-  main.innerHTML = '<p class="empty-state">Loading…</p>';
+  const paths = prefs.uncommitted ? await fetchUncommitted() : null;
+  state.checkedOut = paths !== null;
+  const uncommitted = paths?.length ? new Set(paths) : null;
+  // On main with nothing uncommitted there's nothing to show: ask which branch to review.
+  if (state.base === state.head && !uncommitted) {
+    state.uncommitted = null;
+    state.shown = '';
+    showUncommittedTag();
+    return refresh && !state.loadedPair ? undefined : showBranchPicker();
+  }
   const params = new URLSearchParams({
     base: state.base,
     head: state.head,
     ctx: prefs.ctx === 'full' ? '100000' : prefs.ctx,
     mode: prefs.mode,
     ws: prefs.ws ? '1' : '0',
+    wt: uncommitted ? '1' : '0',
   });
   document.title = `Margin · ${state.head} vs ${state.base}`;
 
   const t0 = performance.now();
+  if (!refresh) main.innerHTML = '<p class="empty-state">Loading…</p>';
   const res = await fetch(`/api/diff?${params}`);
+  const patch = res.ok ? await res.text() : '';
+  const shown = `${params}\n${[...(uncommitted ?? [])].join('\0')}\n${patch}`;
+  if (refresh && (shown === state.shown || !res.ok)) return;
+  state.shown = shown;
+  state.uncommitted = uncommitted;
+  showUncommittedTag();
   if (!res.ok) {
     const { error } = (await res.json().catch(() => ({ error: res.statusText }))) as ApiError;
     track('diff-error', { message: error });
@@ -72,13 +111,36 @@ export async function loadDiff(): Promise<void> {
   // Reloading the same pair (context or whitespace change) keeps what you had collapsed.
   const keepCollapsed =
     state.loadedPair === pairName() ? new Set(state.files.filter((f) => f.collapsed).map((f) => f.path)) : null;
-  const files = parsePatch(await res.text());
-  await loadReview();
-  state.files = files.map((f) => toView(f, keepCollapsed ? keepCollapsed.has(f.path) : isViewed(f) || f.big));
+  const files = parsePatch(patch);
+  const sigs = new Map(files.map((f) => [f.path, signature(f)]));
+  // A refresh keeps your place: the file at the top of the screen, and how far into it you were.
+  const anchor = refresh ? state.files[state.current] : undefined;
+  const offset = anchor ? main.scrollTop - anchor.sec.offsetTop : 0;
+  if (!refresh) await loadReview();
+  // A file you marked viewed that changed since is back to unviewed, like on GitHub.
+  const changed = refresh
+    ? files.filter(
+        (f) => state.viewed.has(f.path) && state.sigs.has(f.path) && state.sigs.get(f.path) !== sigs.get(f.path),
+      )
+    : [];
+  for (const f of changed) state.viewed.delete(f.path);
+  if (changed.length) saveReview();
+  state.sigs = sigs;
+  state.files = files.map((f) =>
+    toView(f, keepCollapsed ? keepCollapsed.has(f.path) && !changed.includes(f) : isViewed(f) || f.big),
+  );
   state.loadedPair = pairName();
   state.current = -1;
   redraw();
+  const back = anchor && state.files.find((f) => f.path === anchor.path);
+  if (back) main.scrollTo({ top: back.sec.offsetTop + offset, behavior: 'instant' });
+  if (changed.length)
+    toast(
+      `${changed.length} file${changed.length === 1 ? '' : 's'} changed since you viewed ${changed.length === 1 ? 'it' : 'them'}`,
+    );
+  if (refresh) track('refresh', { files: files.length, unviewed: changed.length });
   track('diff-loaded', {
+    uncommitted: uncommitted?.size ?? 0,
     base: state.base,
     head: state.head,
     files: files.length,
@@ -103,6 +165,7 @@ export function syncViewButtons(): void {
     prefs.ctx !== '3' && (prefs.ctx === 'full' ? 'full files' : `${prefs.ctx} lines of context`),
     prefs.mode === 'tips' && 'comparing branch tips',
     prefs.ws && 'whitespace hidden',
+    !prefs.uncommitted && 'uncommitted changes left out',
   ].filter(Boolean);
   const btn = $('#viewBtn');
   btn.classList.toggle('changed', changed.length > 0);
@@ -130,4 +193,14 @@ export function setViewed(f: FileView, viewed: boolean, via: 'checkbox' | 'x'): 
   updateProgress();
   // Keep your place: the collapsed header stays at the top with the next file right under it.
   if (viewed) goToFile(f);
+}
+
+let refreshing = false;
+
+/** Coming back to the tab: your files may have changed while you were away. */
+export function refreshIfChanged(): void {
+  // Redrawing would throw away a note you're typing.
+  if (refreshing || !prefs.uncommitted || !state.checkedOut || editorOpen()) return;
+  refreshing = true;
+  void loadDiff({ refresh: true }).finally(() => (refreshing = false));
 }

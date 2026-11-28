@@ -18,6 +18,11 @@ export interface ReportResult {
   sessions: number;
 }
 
+/** GET /api/uncommitted: paths with uncommitted changes, or null when `head` isn't checked out here. */
+export interface Uncommitted {
+  paths: string[] | null;
+}
+
 export interface ApiError {
   error: string;
 }

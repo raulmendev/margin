@@ -37,6 +37,7 @@
           aria-label="Branch to review"
           title="Branch to review"
         />
+        <span id="wtTag" class="wt" hidden>+ uncommitted</span>
         <span class="against">vs</span>
         <input
           id="base"
@@ -86,6 +87,7 @@
             <option value="tips">Branch tips directly</option>
           </select></label
         >
+        <label class="menu-row check"><input type="checkbox" id="wt" /> Include uncommitted changes</label>
         <label class="menu-row check"><input type="checkbox" id="ws" /> Hide whitespace changes</label>
         <div class="menu-row">
           <span class="menu-label">Files</span>

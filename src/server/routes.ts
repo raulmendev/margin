@@ -1,8 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
-import type { ApiError, Meta, ReportResult, Review } from '../shared/api.ts';
-import { diff, fileAt, isValidRef, listBranches } from './git.ts';
+import type { ApiError, Meta, ReportResult, Review, Uncommitted } from '../shared/api.ts';
+import { diff, fileAt, fileOnDisk, isCheckedOut, isValidRef, listBranches, uncommittedPaths } from './git.ts';
 import { MAX_REVIEW_BYTES, parseReview, readReview, writeReview } from './reviews.ts';
 import { buildReport } from './report.ts';
 import { appendBatch, parseBatch, readSessions, saveReport } from './usage-store.ts';
@@ -24,7 +24,7 @@ export interface AppConfig {
   record: boolean;
 }
 
-type Body = string | Meta | Review | ReportResult | ApiError | null;
+type Body = string | Meta | Review | ReportResult | Uncommitted | ApiError | null;
 
 function send(res: ServerResponse, status: number, body: Body, type = 'application/json'): void {
   res.writeHead(status, { 'content-type': `${type}; charset=utf-8`, 'cache-control': 'no-store' });
@@ -86,6 +86,7 @@ export function createHandler(config: AppConfig) {
       mode: q.get('mode') === 'tips' ? 'tips' : 'pr',
       context,
       ignoreWhitespace: q.get('ws') === '1',
+      worktree: q.get('wt') === '1' && (await isCheckedOut(root, head!)),
     });
     send(res, 200, patch, 'text/plain');
   }
@@ -115,10 +116,18 @@ export function createHandler(config: AppConfig) {
       if (url.pathname === '/api/meta') return await meta(res);
       if (url.pathname === '/api/diff') return await diffRoute(url, res);
       if (url.pathname === '/api/review') return await reviewRoute(req, url, res);
+      if (url.pathname === '/api/uncommitted') {
+        const head = url.searchParams.get('head') ?? '';
+        if (!(await isCheckedOut(root, head))) return send(res, 200, { paths: null });
+        return send(res, 200, { paths: await uncommittedPaths(root) });
+      }
       if (url.pathname === '/api/file') {
         const ref = url.searchParams.get('ref');
         const file = url.searchParams.get('path') ?? '';
         if (!(await isValidRef(ref, root))) return send(res, 404, { error: `unknown branch or commit: ${ref}` });
+        // With uncommitted changes on screen, the new side of the diff is the file on disk.
+        if (url.searchParams.get('wt') === '1' && (await isCheckedOut(root, ref!)))
+          return send(res, 200, await fileOnDisk(root, file), 'text/plain');
         return send(res, 200, await fileAt(root, ref!, file), 'text/plain');
       }
       if (url.pathname === '/api/usage' && req.method === 'POST' && config.record) {

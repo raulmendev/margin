@@ -2,7 +2,7 @@
 
 import { type ExpandDirection, expandGap } from '../diff/expand.ts';
 import { prepareFile } from '../diff/prepare.ts';
-import { loadDiff, redraw, setView, setViewed, syncViewButtons } from './actions.ts';
+import { loadDiff, redraw, refreshIfChanged, setView, setViewed, syncViewButtons } from './actions.ts';
 import { $, $$, debounce, toast } from './dom.ts';
 import { markMatches } from './highlights.ts';
 import { goToFile, stepFile, trackCurrent } from './navigation.ts';
@@ -67,6 +67,12 @@ function bindToolbar(): void {
   reloadOn('#ctx', (el) => (prefs.ctx = el.value));
   reloadOn('#mode', (el) => (prefs.mode = el.value === 'tips' ? 'tips' : 'pr'));
   reloadOn('#ws', (el) => (prefs.ws = el.checked));
+  reloadOn('#wt', (el) => (prefs.uncommitted = el.checked));
+  // Back from your editor: pick up whatever you changed meanwhile.
+  window.addEventListener('focus', refreshIfChanged);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') refreshIfChanged();
+  });
   $('#collapseAll').addEventListener('click', () => {
     track('collapse-all', { collapsed: true });
     setAllCollapsed(true);
@@ -131,7 +137,9 @@ function bindSidebar(): void {
 /** Reveal hidden unchanged lines in a file, fetching its full text the first time. */
 async function showMore(f: FileView, gap: number, dir: ExpandDirection): Promise<void> {
   if (!f.content) {
-    const res = await fetch(`/api/file?${new URLSearchParams({ ref: state.head, path: f.path })}`);
+    // With uncommitted changes in the diff, the new side is the file on disk.
+    const wt = state.uncommitted ? '1' : '0';
+    const res = await fetch(`/api/file?${new URLSearchParams({ ref: state.head, path: f.path, wt })}`);
     if (!res.ok) return toast("Couldn't load the file to show more lines");
     const text = await res.text();
     f.content = text.split('\n');

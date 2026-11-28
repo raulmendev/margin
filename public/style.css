@@ -533,6 +533,20 @@ kbd {
 .spacer {
   flex: 1;
 }
+/* Files with changes not committed yet, and the same note next to the branch in the toolbar. */
+.wt {
+  flex: none;
+  padding: 0 6px;
+  border: 1px dashed light-dark(#b7791f, #d8a347);
+  border-radius: 9px;
+  color: light-dark(#8a5a00, #e3b45c);
+  font-size: 11px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.wt[hidden] {
+  display: none;
+}
 .fhead button {
   font-size: 12px;
   padding: 3px 9px;

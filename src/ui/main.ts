@@ -21,6 +21,7 @@ async function init(): Promise<void> {
   $<HTMLSelectElement>('#ctx').value = prefs.ctx;
   $<HTMLSelectElement>('#mode').value = prefs.mode;
   $<HTMLInputElement>('#ws').checked = prefs.ws;
+  $<HTMLInputElement>('#wt').checked = prefs.uncommitted;
   syncViewButtons();
   startRecording(state.meta);
   bindEvents();

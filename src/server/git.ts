@@ -1,4 +1,6 @@
 import { execFile } from 'node:child_process';
+import { readFile, realpath, stat } from 'node:fs/promises';
+import path from 'node:path';
 import type { CompareMode } from '../shared/api.ts';
 
 const MAX_BUFFER = 512 * 1024 * 1024;
@@ -78,17 +80,85 @@ export function fileAt(root: string, ref: string, filePath: string): Promise<str
   });
 }
 
+/** A file as it is on disk now, for showing more context around uncommitted changes. */
+export async function fileOnDisk(root: string, filePath: string): Promise<string> {
+  if (!filePath || filePath.includes('\0')) throw new Error('bad path');
+  const [realRoot, real] = await Promise.all([realpath(root), realpath(path.resolve(root, filePath))]);
+  // Through "..", or a symlink, a path could point outside the repo.
+  if (!real.startsWith(realRoot + path.sep)) throw new Error('bad path');
+  if ((await stat(real)).size > MAX_FILE_BYTES) throw new Error('file too large');
+  return readFile(real, 'utf8');
+}
+
+/** Uncommitted changes belong to `head` only when it is the branch checked out here. */
+export async function isCheckedOut(root: string, head: string): Promise<boolean> {
+  return head === 'HEAD' || head === (await currentBranch(root));
+}
+
+/** New files git doesn't track yet (and doesn't ignore). A nested repo shows up as "dir/": skipped. */
+async function untrackedFiles(root: string): Promise<string[]> {
+  const out = await git(['ls-files', '--others', '--exclude-standard', '-z'], root);
+  return out.split('\0').filter((f) => f && !f.endsWith('/'));
+}
+
+/** Paths with changes not yet committed: edited, staged, deleted or new. */
+export async function uncommittedPaths(root: string): Promise<string[]> {
+  const [changed, untracked] = await Promise.all([
+    git(['diff', '--name-only', '-z', 'HEAD', '--'], root),
+    untrackedFiles(root),
+  ]);
+  return [...changed.split('\0').filter(Boolean), ...untracked];
+}
+
 export interface DiffOptions {
   base: string;
   head: string;
   mode: CompareMode;
   context: number;
   ignoreWhitespace: boolean;
+  /** Compare against the files on disk (head must be checked out), including untracked ones. */
+  worktree?: boolean;
 }
 
-export function diff(root: string, o: DiffOptions): Promise<string> {
-  const range = `${o.base}${o.mode === 'tips' ? '..' : '...'}${o.head}`;
+/** At most this many untracked files are shown, so a missing .gitignore can't flood the page. */
+export const MAX_UNTRACKED = 300;
+
+export async function diff(root: string, o: DiffOptions): Promise<string> {
   const args = ['diff', '--no-color', '--no-ext-diff', '-M', `-U${o.context}`];
   if (o.ignoreWhitespace) args.push('-w');
-  return git([...args, range, '--'], root);
+  if (!o.worktree) return git([...args, `${o.base}${o.mode === 'tips' ? '..' : '...'}${o.head}`, '--'], root);
+  // `--merge-base` compares from where the branch split off, like `base...head`, but to the files on disk.
+  const tracked = git([...args, ...(o.mode === 'tips' ? [] : ['--merge-base']), o.base, '--'], root);
+  const untracked = (await untrackedFiles(root)).slice(0, MAX_UNTRACKED);
+  const added = await mapLimit(untracked, 8, (file) => diffNew(root, args, file));
+  return [await tracked, ...added].join('');
+}
+
+/** An untracked file as an added file. `--no-index` exits with 1 when the files differ, which they always do. */
+function diffNew(root: string, args: string[], file: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      'git',
+      [...args, '--no-index', '--', '/dev/null', file],
+      { cwd: root, maxBuffer: MAX_BUFFER },
+      (err, stdout, stderr) => {
+        if (err && err.code !== 1) reject(new Error((stderr || err.message).trim()));
+        else resolve(stdout);
+      },
+    );
+  });
+}
+
+/** `fn` over `items`, at most `limit` at a time, results in order. */
+async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]!);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
 }

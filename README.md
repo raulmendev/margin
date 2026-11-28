@@ -27,7 +27,8 @@ margin main feature/login    # any two branches, tags or commits
 margin -C ~/code/my-repo     # a repo somewhere else
 ```
 
-Your browser opens on the diff. On `main` itself, it asks which branch to review.
+Your browser opens on the diff. On `main` itself, it shows your uncommitted changes, or asks which
+branch to review if there are none.
 Running `margin` again for the same repo reuses the open server and just opens a new tab.
 
 The server listens on 127.0.0.1, port 4747 by default, or the next free one; pick another with
@@ -45,6 +46,10 @@ your `origin/…` branches; nothing else Margin does changes your repo. `margin 
   refers to, as Markdown you can copy or download and send to someone.
 - Show the code around a change: **File start** reveals the imports at the top, and each hidden
   stretch between or after changes can be opened 20 lines at a time or all at once.
+- Uncommitted changes included: when the branch you're reviewing is the one checked out, the diff
+  goes up to the files on disk, new untracked files too, each tagged **uncommitted**. Come back to
+  the tab after editing and it refreshes in place; a file you'd marked viewed that changed since is
+  unticked. Turn it off with "Include uncommitted changes" in the **View** menu.
 - Lockfiles, minified files and very large diffs start collapsed.
 - Light and dark mode follow your system.
 

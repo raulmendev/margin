@@ -14,7 +14,8 @@ export interface UsageEvent {
 export type UsageEventType =
   // session and page
   | 'session-start' // at (ISO time), repo, base, head, viewport, view, ctx, mode, ws
-  | 'diff-loaded' // base, head, files, add, del, ms
+  | 'diff-loaded' // base, head, files, add, del, ms, uncommitted (files with uncommitted changes shown)
+  | 'refresh' // files, unviewed: the diff changed on disk while you were away
   | 'diff-error' // message
   | 'branch-picker' // base
   | 'visibility' // state: visible | hidden

@@ -149,6 +149,7 @@ function fileShell(f: FileView): string {
       ${statusBadge(f)}
       <span class="fpath" data-act="toggle" title="${esc(f.path)}">${pathHtml(f)}</span>
       ${countsHtml(f.add, f.del)}
+      ${state.uncommitted?.has(f.path) ? `<span class="wt" title="Has changes you haven't committed yet">uncommitted</span>` : ''}
       <span class="spacer"></span>
       <button data-act="file-note" title="Add a note about the whole file">Note</button>
       <button data-act="copy-path" title="Copy file path">Copy path</button>

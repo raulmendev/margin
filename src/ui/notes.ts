@@ -19,6 +19,8 @@ interface Editor {
 
 let editor: Editor | null = null;
 
+export const editorOpen = (): boolean => editor !== null;
+
 /** Open an editor for a new note on `target`, or for editing `existing`. */
 export function openEditor(file: FileView, target: NoteTarget, existing: Note | null = null): void {
   closeEditor();

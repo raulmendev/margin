@@ -33,6 +33,7 @@ const FEATURES: [string, (e: UsageEvent) => boolean][] = [
   ['Change context lines', (e) => e.type === 'setting' && e['name'] === 'ctx'],
   ['Compare mode (tips)', (e) => e.type === 'setting' && e['name'] === 'mode'],
   ['Hide whitespace', (e) => e.type === 'setting' && e['name'] === 'ws'],
+  ['Turn uncommitted changes off/on', (e) => e.type === 'setting' && e['name'] === 'wt'],
   ['Switch branches in the page', (e) => e.type === 'refs'],
   ['Copy path', (e) => e.type === 'copy-path'],
   ['Shortcut help', (e) => e.type === 'help'],

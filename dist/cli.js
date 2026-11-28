@@ -5,11 +5,13 @@ import { execFile as execFile3 } from "node:child_process";
 import { existsSync } from "node:fs";
 import http from "node:http";
 import os2 from "node:os";
-import path4 from "node:path";
+import path5 from "node:path";
 import { parseArgs } from "node:util";
 
 // src/server/git.ts
 import { execFile } from "node:child_process";
+import { readFile, realpath, stat } from "node:fs/promises";
+import path from "node:path";
 var MAX_BUFFER = 512 * 1024 * 1024;
 var BASE_GUESSES = ["main", "master", "develop", "origin/main", "origin/master"];
 function git(args, cwd2) {
@@ -70,11 +72,61 @@ function fileAt(root2, ref, filePath) {
     );
   });
 }
-function diff(root2, o) {
-  const range = `${o.base}${o.mode === "tips" ? ".." : "..."}${o.head}`;
+async function fileOnDisk(root2, filePath) {
+  if (!filePath || filePath.includes("\0")) throw new Error("bad path");
+  const [realRoot, real] = await Promise.all([realpath(root2), realpath(path.resolve(root2, filePath))]);
+  if (!real.startsWith(realRoot + path.sep)) throw new Error("bad path");
+  if ((await stat(real)).size > MAX_FILE_BYTES) throw new Error("file too large");
+  return readFile(real, "utf8");
+}
+async function isCheckedOut(root2, head2) {
+  return head2 === "HEAD" || head2 === await currentBranch(root2);
+}
+async function untrackedFiles(root2) {
+  const out = await git(["ls-files", "--others", "--exclude-standard", "-z"], root2);
+  return out.split("\0").filter((f) => f && !f.endsWith("/"));
+}
+async function uncommittedPaths(root2) {
+  const [changed, untracked] = await Promise.all([
+    git(["diff", "--name-only", "-z", "HEAD", "--"], root2),
+    untrackedFiles(root2)
+  ]);
+  return [...changed.split("\0").filter(Boolean), ...untracked];
+}
+var MAX_UNTRACKED = 300;
+async function diff(root2, o) {
   const args = ["diff", "--no-color", "--no-ext-diff", "-M", `-U${o.context}`];
   if (o.ignoreWhitespace) args.push("-w");
-  return git([...args, range, "--"], root2);
+  if (!o.worktree) return git([...args, `${o.base}${o.mode === "tips" ? ".." : "..."}${o.head}`, "--"], root2);
+  const tracked = git([...args, ...o.mode === "tips" ? [] : ["--merge-base"], o.base, "--"], root2);
+  const untracked = (await untrackedFiles(root2)).slice(0, MAX_UNTRACKED);
+  const added = await mapLimit(untracked, 8, (file) => diffNew(root2, args, file));
+  return [await tracked, ...added].join("");
+}
+function diffNew(root2, args, file) {
+  return new Promise((resolve, reject) => {
+    execFile(
+      "git",
+      [...args, "--no-index", "--", "/dev/null", file],
+      { cwd: root2, maxBuffer: MAX_BUFFER },
+      (err, stdout, stderr) => {
+        if (err && err.code !== 1) reject(new Error((stderr || err.message).trim()));
+        else resolve(stdout);
+      }
+    );
+  });
+}
+async function mapLimit(items, limit, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
 }
 
 // src/server/pr.ts
@@ -131,6 +183,7 @@ var FEATURES = [
   ["Change context lines", (e) => e.type === "setting" && e["name"] === "ctx"],
   ["Compare mode (tips)", (e) => e.type === "setting" && e["name"] === "mode"],
   ["Hide whitespace", (e) => e.type === "setting" && e["name"] === "ws"],
+  ["Turn uncommitted changes off/on", (e) => e.type === "setting" && e["name"] === "wt"],
   ["Switch branches in the page", (e) => e.type === "refs"],
   ["Copy path", (e) => e.type === "copy-path"],
   ["Shortcut help", (e) => e.type === "help"],
@@ -468,17 +521,17 @@ function buildReport(sessions, generatedAt = /* @__PURE__ */ new Date()) {
 }
 
 // src/server/reviews.ts
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import path from "node:path";
+import { mkdir, readFile as readFile2, rename, writeFile } from "node:fs/promises";
+import path2 from "node:path";
 var MAX_REVIEW_BYTES = 5 * 1024 * 1024;
 async function reviewsDir(root2) {
   const common = (await git(["rev-parse", "--git-common-dir"], root2)).trim();
-  return path.join(path.resolve(root2, common), "margin");
+  return path2.join(path2.resolve(root2, common), "margin");
 }
-var fileFor = (dir, pair) => path.join(dir, `${encodeURIComponent(pair)}.json`);
+var fileFor = (dir, pair) => path2.join(dir, `${encodeURIComponent(pair)}.json`);
 async function readReview(dir, pair) {
   try {
-    return parseReview(await readFile(fileFor(dir, pair), "utf8"));
+    return parseReview(await readFile2(fileFor(dir, pair), "utf8"));
   } catch (e) {
     if (e.code === "ENOENT") return null;
     throw e;
@@ -500,21 +553,21 @@ function parseReview(json) {
 }
 
 // src/server/routes.ts
-import { readFile as readFile3 } from "node:fs/promises";
-import path3 from "node:path";
+import { readFile as readFile4 } from "node:fs/promises";
+import path4 from "node:path";
 
 // src/server/usage-store.ts
-import { appendFile, mkdir as mkdir2, readdir, readFile as readFile2, writeFile as writeFile2 } from "node:fs/promises";
+import { appendFile, mkdir as mkdir2, readdir, readFile as readFile3, writeFile as writeFile2 } from "node:fs/promises";
 import os from "node:os";
-import path2 from "node:path";
+import path3 from "node:path";
 var SESSION_ID = /^[0-9a-f-]{36}$/;
 var MAX_EVENTS_PER_BATCH = 5e3;
-var marginHome = () => process.env["MARGIN_HOME"] ?? path2.join(os.homedir(), ".margin");
-var sessionsDir = () => path2.join(marginHome(), "sessions");
-var reportsDir = () => path2.join(marginHome(), "reports");
+var marginHome = () => process.env["MARGIN_HOME"] ?? path3.join(os.homedir(), ".margin");
+var sessionsDir = () => path3.join(marginHome(), "sessions");
+var reportsDir = () => path3.join(marginHome(), "reports");
 async function saveReport(markdown, dir = reportsDir()) {
   await mkdir2(dir, { recursive: true });
-  const file = path2.join(dir, `report-${(/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-").slice(0, 19)}.md`);
+  const file = path3.join(dir, `report-${(/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-").slice(0, 19)}.md`);
   await writeFile2(file, markdown);
   return file;
 }
@@ -531,13 +584,13 @@ async function appendBatch(batch, dir = sessionsDir()) {
   if (!batch.events.length) return;
   await mkdir2(dir, { recursive: true });
   const lines = batch.events.map((e) => JSON.stringify(e)).join("\n") + "\n";
-  await appendFile(path2.join(dir, `${batch.session}.jsonl`), lines);
+  await appendFile(path3.join(dir, `${batch.session}.jsonl`), lines);
 }
 async function readSessions(dir = sessionsDir()) {
   const names = await readdir(dir).catch(() => []);
   const sessions = await Promise.all(
     names.filter((n) => n.endsWith(".jsonl")).map(async (name) => {
-      const events = (await readFile2(path2.join(dir, name), "utf8")).split("\n").flatMap((line) => {
+      const events = (await readFile3(path3.join(dir, name), "utf8")).split("\n").flatMap((line) => {
         try {
           return line ? [JSON.parse(line)] : [];
         } catch {
@@ -552,9 +605,9 @@ async function readSessions(dir = sessionsDir()) {
 }
 
 // src/server/routes.ts
-var bundled = path3.basename(import.meta.dirname) === "dist";
-var projectDir = path3.resolve(import.meta.dirname, bundled ? ".." : "../..");
-var publicDir = path3.join(projectDir, "public");
+var bundled = path4.basename(import.meta.dirname) === "dist";
+var projectDir = path4.resolve(import.meta.dirname, bundled ? ".." : "../..");
+var publicDir = path4.join(projectDir, "public");
 var STATIC = { "/": "index.html", "/style.css": "style.css" };
 var TYPES = { ".html": "text/html", ".css": "text/css" };
 var MAX_CONTEXT = 1e5;
@@ -564,10 +617,10 @@ function send(res, status, body, type = "application/json") {
   else res.end(typeof body === "string" ? body : JSON.stringify(body));
 }
 async function clientScript() {
-  if (bundled) return readFile3(path3.join(projectDir, "dist/app.js"), "utf8");
+  if (bundled) return readFile4(path4.join(projectDir, "dist/app.js"), "utf8");
   const { build } = await import("esbuild");
   const result = await build({
-    entryPoints: [path3.join(projectDir, "src/ui/main.ts")],
+    entryPoints: [path4.join(projectDir, "src/ui/main.ts")],
     bundle: true,
     format: "esm",
     target: "es2023",
@@ -592,7 +645,7 @@ function createHandler(config) {
   async function meta(res) {
     send(res, 200, {
       app: "margin",
-      repo: path3.basename(root2),
+      repo: path4.basename(root2),
       root: root2,
       base: config.base,
       head: config.head,
@@ -612,7 +665,8 @@ function createHandler(config) {
       head: head2,
       mode: q.get("mode") === "tips" ? "tips" : "pr",
       context,
-      ignoreWhitespace: q.get("ws") === "1"
+      ignoreWhitespace: q.get("ws") === "1",
+      worktree: q.get("wt") === "1" && await isCheckedOut(root2, head2)
     });
     send(res, 200, patch, "text/plain");
   }
@@ -638,10 +692,17 @@ function createHandler(config) {
       if (url.pathname === "/api/meta") return await meta(res);
       if (url.pathname === "/api/diff") return await diffRoute(url, res);
       if (url.pathname === "/api/review") return await reviewRoute(req, url, res);
+      if (url.pathname === "/api/uncommitted") {
+        const head2 = url.searchParams.get("head") ?? "";
+        if (!await isCheckedOut(root2, head2)) return send(res, 200, { paths: null });
+        return send(res, 200, { paths: await uncommittedPaths(root2) });
+      }
       if (url.pathname === "/api/file") {
         const ref = url.searchParams.get("ref");
         const file2 = url.searchParams.get("path") ?? "";
         if (!await isValidRef(ref, root2)) return send(res, 404, { error: `unknown branch or commit: ${ref}` });
+        if (url.searchParams.get("wt") === "1" && await isCheckedOut(root2, ref))
+          return send(res, 200, await fileOnDisk(root2, file2), "text/plain");
         return send(res, 200, await fileAt(root2, ref, file2), "text/plain");
       }
       if (url.pathname === "/api/usage" && req.method === "POST" && config.record) {
@@ -655,7 +716,7 @@ function createHandler(config) {
       if (url.pathname === "/app.js") return send(res, 200, await clientScript(), "text/javascript");
       const file = STATIC[url.pathname];
       if (!file) return send(res, 404, "not found", "text/plain");
-      send(res, 200, await readFile3(path3.join(publicDir, file), "utf8"), TYPES[path3.extname(file)]);
+      send(res, 200, await readFile4(path4.join(publicDir, file), "utf8"), TYPES[path4.extname(file)]);
     } catch (e) {
       send(res, 500, { error: e instanceof Error ? e.message : String(e) });
     }
@@ -752,19 +813,19 @@ if (positionals[0] === "report") {
   process.exit(0);
 }
 var record = !!values.record || process.env["MARGIN_RECORD"] === "1";
-var cwd = values.repo ? path4.resolve(values.repo.replace(/^~(?=$|\/)/, os2.homedir())) : process.cwd();
+var cwd = values.repo ? path5.resolve(values.repo.replace(/^~(?=$|\/)/, os2.homedir())) : process.cwd();
 if (!existsSync(cwd)) fail(`no such folder: ${cwd}`);
 var root = await repoRoot(cwd) ?? fail(`not a git repository: ${cwd}`);
 var { base, head, title } = await resolveRefs(root, positionals);
 var query = `?${new URLSearchParams({ base, head })}`;
-var label = `${title ? `"${title}" \u2014 ` : ""}${base}...${head} in ${path4.basename(root)}`;
+var label = `${title ? `"${title}" \u2014 ` : ""}${base}...${head} in ${path5.basename(root)}`;
 var firstPort = Number(values.port ?? process.env["MARGIN_PORT"]) || FIRST_PORT;
 var server = http.createServer(createHandler({ root, reviewsDir: await reviewsDir(root), base, head, record }));
 for (let port = firstPort; port < firstPort + PORTS_TO_TRY; port++) {
   const found = await probe(port);
   if (typeof found === "object" && found.root === root && !!found.record === record) {
     const url = `http://127.0.0.1:${port}/${query}`;
-    console.log(`margin: already running for ${path4.basename(root)}; opening ${label} \u2192 ${url}`);
+    console.log(`margin: already running for ${path5.basename(root)}; opening ${label} \u2192 ${url}`);
     openBrowser(url);
     process.exit(0);
   }
