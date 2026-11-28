@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Margin</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22><rect width=%2216%22 height=%2216%22 rx=%224%22 fill=%22%234f46e5%22/><path d=%22M4 5h8M4 8h5M4 11h7%22 stroke=%22white%22 stroke-width=%221.6%22 stroke-linecap=%22round%22/></svg>"
+    />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header class="top">
+      <div class="brand"><strong>Margin</strong> <span id="repo"></span></div>
+
+      <div class="refs">
+        <label class="ref"
+          ><span>Compare</span><input id="head" list="branches" spellcheck="false" autocomplete="off"
+        /></label>
+        <span class="against">against</span>
+        <label class="ref"
+          ><span>Base</span><input id="base" list="branches" spellcheck="false" autocomplete="off"
+        /></label>
+        <button id="swap" class="icon" title="Swap branches" aria-label="Swap branches">⇄</button>
+        <datalist id="branches"></datalist>
+      </div>
+
+      <div class="search">
+        <input id="q" type="search" placeholder="Search in diff  ( / )" spellcheck="false" autocomplete="off" />
+        <span id="qcount" aria-live="polite"></span>
+        <button id="qprev" class="icon" title="Previous match (Shift+Enter)" aria-label="Previous match">↑</button>
+        <button id="qnext" class="icon" title="Next match (Enter)" aria-label="Next match">↓</button>
+      </div>
+
+      <div class="tools">
+        <div class="seg" role="group" aria-label="View">
+          <button data-view="unified" title="One column: removed lines then added lines">Unified</button>
+          <button data-view="split" title="Two columns: old on the left, new on the right">Split</button>
+        </div>
+        <select id="ctx" title="Unchanged lines shown around each change">
+          <option value="3">3 lines of context</option>
+          <option value="10">10 lines of context</option>
+          <option value="full">Full files</option>
+        </select>
+        <select id="mode" title="What to compare">
+          <option value="pr">Changes since branch split (like a PR)</option>
+          <option value="tips">Branch tips directly</option>
+        </select>
+        <label class="check"><input type="checkbox" id="ws" /> Hide whitespace</label>
+        <button id="collapseAll">Collapse all</button>
+        <button id="expandAll">Expand all</button>
+        <button id="notesBtn" class="primary">Notes <span id="notesCount" class="badge">0</span></button>
+        <button id="helpBtn" class="icon" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">?</button>
+      </div>
+    </header>
+
+    <div class="layout">
+      <aside class="side">
+        <div class="progress">
+          <div class="progress-text"><span id="progressText">–</span><span id="totals"></span></div>
+          <div class="bar"><i id="progressBar"></i></div>
+        </div>
+        <input id="filter" type="search" placeholder="Filter files" spellcheck="false" autocomplete="off" />
+        <nav id="tree" aria-label="Changed files"></nav>
+      </aside>
+      <main id="files" tabindex="-1"><p class="empty-state">Loading…</p></main>
+    </div>
+
+    <dialog id="notesDialog" closedby="any" aria-labelledby="notesTitle">
+      <div class="dlg-head">
+        <h2 id="notesTitle">Review notes</h2>
+        <button class="icon" data-close aria-label="Close">✕</button>
+      </div>
+      <label class="dlg-label" for="summary">Overall summary</label>
+      <textarea id="summary" rows="4" placeholder="General feedback for whoever reads this…"></textarea>
+      <label class="dlg-label" for="mdOut">Markdown to share <small>(paste into Slack, a PR, ClickUp…)</small></label>
+      <textarea id="mdOut" rows="16" readonly></textarea>
+      <div class="dlg-actions">
+        <button id="clearNotes" class="danger">Delete all notes</button>
+        <span class="spacer"></span>
+        <button id="downloadMd">Download .md</button>
+        <button id="copyMd" class="primary">Copy markdown</button>
+      </div>
+    </dialog>
+
+    <dialog id="helpDialog" closedby="any" aria-labelledby="helpTitle">
+      <div class="dlg-head">
+        <h2 id="helpTitle">Keyboard shortcuts</h2>
+        <button class="icon" data-close aria-label="Close">✕</button>
+      </div>
+      <dl class="keys">
+        <dt><kbd>j</kbd> / <kbd>k</kbd></dt>
+        <dd>Next / previous file</dd>
+        <dt><kbd>x</kbd></dt>
+        <dd>Mark current file as viewed (collapses it)</dd>
+        <dt><kbd>o</kbd></dt>
+        <dd>Collapse / expand current file</dd>
+        <dt><kbd>/</kbd></dt>
+        <dd>Search in diff</dd>
+        <dt><kbd>Enter</kbd> / <kbd>Shift</kbd>+<kbd>Enter</kbd></dt>
+        <dd>Next / previous match</dd>
+        <dt><kbd>f</kbd></dt>
+        <dd>Filter files</dd>
+        <dt><kbd>v</kbd></dt>
+        <dd>Toggle unified / split</dd>
+        <dt><kbd>N</kbd></dt>
+        <dd>Open notes</dd>
+        <dt>Click a line number</dt>
+        <dd>Add a note on that line</dd>
+        <dt><kbd>⌘</kbd>+<kbd>Enter</kbd></dt>
+        <dd>Save note</dd>
+      </dl>
+    </dialog>
+
+    <div id="toast" role="status" aria-live="polite"></div>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

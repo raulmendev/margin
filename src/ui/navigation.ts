@@ -1,0 +1,37 @@
+// Which file is "current" (the one under the top of the viewport), and moving between files.
+
+import { $ } from './dom.ts';
+import { type FileView, state, visibleFiles } from './state.ts';
+
+export function trackCurrent(): void {
+  const vis = visibleFiles();
+  const top = $('#files').getBoundingClientRect().top + 40;
+  let cur = vis[0]?.i ?? -1;
+  for (const f of vis) {
+    if (f.sec.getBoundingClientRect().top > top) break;
+    cur = f.i;
+  }
+  if (cur === state.current) return;
+  const prev = state.files[state.current];
+  prev?.sec.classList.remove('current');
+  prev?.item.setAttribute('aria-current', 'false');
+  state.current = cur;
+  const f = state.files[cur];
+  if (!f) return;
+  f.sec.classList.add('current');
+  f.item.setAttribute('aria-current', 'true');
+  f.item.scrollIntoView({ block: 'nearest' });
+}
+
+export function goToFile(f: FileView): void {
+  $('#files').scrollTo({ top: f.sec.offsetTop - 12, behavior: 'instant' });
+  f.sec.focus({ preventScroll: true });
+  trackCurrent();
+}
+
+export function stepFile(dir: 1 | -1): void {
+  const vis = visibleFiles();
+  if (!vis.length) return;
+  const pos = vis.findIndex((f) => f.i === state.current);
+  goToFile(vis[Math.min(Math.max(pos + dir, 0), vis.length - 1)]!);
+}

@@ -1,0 +1,29 @@
+{
+  "name": "margin",
+  "version": "0.1.0",
+  "description": "Compare two git branches in the browser, with notes you can share.",
+  "type": "module",
+  "bin": {
+    "margin": "./src/server/cli.ts"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "esbuild": "^0.28.2"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "prettier": "^3.10.1",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  },
+  "scripts": {
+    "start": "node src/server/cli.ts",
+    "test": "vitest run",
+    "typecheck": "tsc",
+    "format": "prettier --write .",
+    "check": "npm run typecheck && npm test && prettier --check ."
+  }
+}

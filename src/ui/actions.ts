@@ -1,0 +1,89 @@
+// Things the reader does that touch several parts of the page at once.
+
+import { parsePatch } from '../diff/parse.ts';
+import type { ApiError } from '../shared/api.ts';
+import { esc } from '../shared/html.ts';
+import { $, $$ } from './dom.ts';
+import { goToFile, trackCurrent } from './navigation.ts';
+import { renderAll, setCollapsed } from './render.ts';
+import { runSearch } from './search.ts';
+import {
+  type FileView,
+  isViewed,
+  loadReview,
+  pairName,
+  prefs,
+  savePrefs,
+  saveReview,
+  state,
+  toView,
+  type View,
+} from './state.ts';
+import { renderTree, updateProgress, updateTreeItem } from './tree.ts';
+
+export async function loadDiff(): Promise<void> {
+  const main = $('#files');
+  main.innerHTML = '<p class="empty-state">Loading…</p>';
+  const params = new URLSearchParams({
+    base: state.base,
+    head: state.head,
+    ctx: prefs.ctx === 'full' ? '100000' : prefs.ctx,
+    mode: prefs.mode,
+    ws: prefs.ws ? '1' : '0',
+  });
+  history.replaceState(null, '', `?${new URLSearchParams({ base: state.base, head: state.head })}`);
+  document.title = `Margin · ${state.head} vs ${state.base}`;
+
+  const res = await fetch(`/api/diff?${params}`);
+  if (!res.ok) {
+    const { error } = (await res.json().catch(() => ({ error: res.statusText }))) as ApiError;
+    main.innerHTML = `<p class="empty-state">Couldn't compare: ${esc(error)}</p>`;
+    state.files = [];
+    state.loadedPair = null;
+    renderTree();
+    updateProgress();
+    return;
+  }
+
+  // Reloading the same pair (context or whitespace change) keeps what you had collapsed.
+  const keepCollapsed =
+    state.loadedPair === pairName() ? new Set(state.files.filter((f) => f.collapsed).map((f) => f.path)) : null;
+  const files = parsePatch(await res.text());
+  loadReview();
+  state.files = files.map((f) => toView(f, keepCollapsed ? keepCollapsed.has(f.path) : isViewed(f) || f.big));
+  state.loadedPair = pairName();
+  state.current = -1;
+  redraw();
+  trackCurrent();
+}
+
+/** Redraw every card, keeping the search in step. */
+export function redraw(): void {
+  renderAll();
+  runSearch(false);
+}
+
+export function syncViewButtons(): void {
+  $$('.seg button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset['view'] === prefs.view)));
+}
+
+export function setView(view: View): void {
+  prefs.view = view;
+  savePrefs();
+  syncViewButtons();
+  const current = state.files[state.current];
+  redraw();
+  if (current) goToFile(current);
+}
+
+export function setViewed(f: FileView, viewed: boolean): void {
+  if (viewed) state.viewed.add(f.path);
+  else state.viewed.delete(f.path);
+  saveReview();
+  $<HTMLInputElement>('input[data-act="viewed"]', f.sec).checked = viewed;
+  setCollapsed(f, viewed);
+  updateTreeItem(f);
+  updateProgress();
+  // Keep your place: the collapsed header stays at the top with the next file right under it.
+  if (viewed) goToFile(f);
+}
