@@ -137,3 +137,7 @@ scripts/       build.ts
 public/        index.html · style.css
 docs/          screenshot.png
 ```
+
+## License
+
+[Apache-2.0](LICENSE)
