@@ -13,6 +13,7 @@ import {
   isSafeRef,
   isValidRef,
   listBranches,
+  listCommits,
   repoRoot,
   uncommittedPaths,
 } from './git.ts';
@@ -74,6 +75,49 @@ describe('against a real repository', () => {
   it('diffs from where the branch split off', async () => {
     const patch = await diff(dir, { base: 'main', head: 'feature', mode: 'pr', context: 3, ignoreWhitespace: false });
     expect(patch).toContain('+two');
+  });
+
+  describe('picking commits', () => {
+    const opts = { base: 'main', head: 'multi', mode: 'pr' as const, context: 3, ignoreWhitespace: false };
+    const sha = (ref: string): string => execFileSync('git', ['rev-parse', ref], { cwd: dir }).toString().trim();
+    beforeAll(() => {
+      run('checkout', '-qb', 'multi');
+      writeFileSync(path.join(dir, 'b.txt'), 'bee\n');
+      run('add', 'b.txt');
+      run('commit', '-qm', 'add b');
+      writeFileSync(path.join(dir, 'a.txt'), 'one\ntwo\nthree\n');
+      run('commit', '-qam', 'three');
+    });
+    afterAll(() => {
+      run('checkout', '-q', 'feature');
+      run('branch', '-q', '-D', 'multi');
+    });
+
+    it('lists the commits the base lacks, oldest first', async () => {
+      const { commits, truncated } = await listCommits(dir, 'main', 'multi');
+      expect(commits.map((c) => c.subject)).toEqual(['two', 'add b', 'three']);
+      expect(commits[0]).toMatchObject({ sha: sha('multi~2'), author: 't', merge: false });
+      expect(truncated).toBe(false);
+      expect((await listCommits(dir, 'multi', 'main')).commits).toEqual([]);
+    });
+
+    it('diffs one commit against its parent', async () => {
+      const one = sha('multi~1');
+      const files = parsePatch(await diff(dir, { ...opts, commits: { from: one, to: one } }));
+      expect(files.map((f) => f.path)).toEqual(['b.txt']);
+    });
+
+    it('diffs a run of commits together', async () => {
+      const patch = await diff(dir, { ...opts, commits: { from: sha('multi~1'), to: sha('multi') } });
+      expect(patch).toContain('+bee');
+      expect(patch).toContain('+three');
+      expect(patch).not.toContain('+two');
+    });
+
+    it("diffs a repo's first commit against nothing", async () => {
+      const root = sha('main');
+      expect(await diff(dir, { ...opts, commits: { from: root, to: root } })).toContain('+one');
+    });
   });
 
   it('returns null outside a repository', async () => {

@@ -13,6 +13,9 @@ async function init(): Promise<void> {
   const qs = new URLSearchParams(location.search);
   state.base = qs.get('base') || state.meta.base;
   state.head = qs.get('head') || state.meta.head;
+  const from = qs.get('from');
+  const to = qs.get('to');
+  if (from && to) state.range = { from, to };
 
   $('#repo').textContent = state.meta.repo;
   $('#branches').innerHTML = state.meta.branches.map((b) => `<option value="${esc(b)}">`).join('');

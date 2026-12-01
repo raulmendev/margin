@@ -29,6 +29,31 @@ export interface Uncommitted {
   skipped: string[];
 }
 
+/** A commit on the branch under review, for picking which changes to show. */
+export interface Commit {
+  sha: string;
+  short: string;
+  subject: string;
+  author: string;
+  /** Commit time, seconds since 1970. */
+  date: number;
+  /** More than one parent: shown against its first parent, the branch it was merged into. */
+  merge: boolean;
+}
+
+/** GET /api/commits: commits on `head` that `base` doesn't have, oldest first. */
+export interface Commits {
+  commits: Commit[];
+  /** The branch has more commits than are listed: only the newest are. */
+  truncated: boolean;
+}
+
+/** Only the changes made by these commits, oldest to newest (inclusive); full SHAs. */
+export interface CommitRange {
+  from: string;
+  to: string;
+}
+
 export interface ApiError {
   error: string;
 }

@@ -51,6 +51,10 @@ your `origin/…` branches; nothing else Margin does changes your repo. `margin 
   goes up to the files on disk, new untracked files too, each tagged **uncommitted**. Come back to
   the tab after editing and it refreshes in place; a file you'd marked viewed that changed since is
   unticked. Turn it off with "Include uncommitted changes" in the **View** menu.
+- Pick commits: **All commits ▾** next to the branches (or `c`) lists the branch's commits. Click
+  one to see only its changes, Shift-click another to take in the ones between, and step through
+  them with `[` and `]`. Notes and viewed ticks made there are kept per commit, apart from the
+  branch's.
 - Lockfiles, minified files and very large diffs start collapsed.
 - Light and dark mode follow your system.
 
@@ -106,7 +110,8 @@ and cancelled, slow loads, errors) and a timeline of each session. Hand it to Cl
 ## Shortcuts
 
 `j`/`k` next/previous file · `x` mark viewed and move on · `o` collapse · `/` search ·
-`f` filter files · `v` unified/split · `N` notes · `?` all shortcuts
+`f` filter files · `v` unified/split · `c` pick commits · `[`/`]` previous/next commit · `N` notes ·
+`?` all shortcuts
 
 ## Development
 

@@ -27,7 +27,7 @@ var AREAS = [
   "page"
 ];
 var PASTE_TARGETS = ["note-editor", "summary", "search", "filter", "branch", "other"];
-var SHORTCUTS = ["j", "k", "x", "o", "v", "/", "f", "N", "?", "Enter", "Shift+Enter"];
+var SHORTCUTS = ["j", "k", "x", "o", "v", "/", "f", "N", "?", "c", "[", "]", "Enter", "Shift+Enter"];
 var SETTINGS = {
   ctx: ["3", "10", "full"],
   mode: ["pr", "tips"],
@@ -47,6 +47,7 @@ var STAT_KEYS = /* @__PURE__ */ new Set([
   "errors",
   "branch-picker",
   ...["input", "swap", "picker"].map((v) => `refs.${v}`),
+  ...["all", "one", "range"].map((v) => `commits.${v}`),
   ...Object.entries(SETTINGS).flatMap(([name, values2]) => values2.map((v) => `setting.${name}.${v}`)),
   "view.unified",
   "view.split",
@@ -84,7 +85,7 @@ var STAT_KEYS = /* @__PURE__ */ new Set([
   ...PASTE_TARGETS.map((t) => `paste.${t}`),
   "paste.chars"
 ]);
-var CLICK_TARGET = /^click\.target\.(act:[a-z-]{1,24}|#[A-Za-z]{1,24}|view:(unified|split)|line-number|tree-file|tree-folder|picker-branch)$/;
+var CLICK_TARGET = /^click\.target\.(act:[a-z-]{1,24}|#[A-Za-z]{1,24}|view:(unified|split)|line-number|tree-file|tree-folder|picker-branch|commit)$/;
 var isStatKey = (key) => STAT_KEYS.has(key) || CLICK_TARGET.test(key);
 function addCounts(into, more) {
   for (const [k, n] of Object.entries(more)) into[k] = (into[k] ?? 0) + n;
@@ -331,6 +332,33 @@ async function listBranches(root2) {
   const remoteCopies = refs.filter((r) => r.startsWith("refs/remotes/")).map((r) => r.slice("refs/remotes/".length)).filter((b) => locals.has(b.slice(b.indexOf("/") + 1)));
   return { branches, remoteCopies };
 }
+var MAX_COMMITS = 300;
+async function listCommits(root2, base2, head2) {
+  const out = await git(
+    [
+      "log",
+      "--no-color",
+      `--max-count=${MAX_COMMITS + 1}`,
+      "--format=%H%x1f%h%x1f%an%x1f%ct%x1f%P%x1f%s%x1e",
+      `${base2}..${head2}`,
+      "--"
+    ],
+    root2
+  );
+  const rows = out.split("").map((r) => r.replace(/^\n/, "")).filter(Boolean);
+  const commits = rows.slice(0, MAX_COMMITS).map((row) => {
+    const [sha = "", short = "", author = "", date = "0", parents = "", subject = ""] = row.split("");
+    return { sha, short, subject, author, date: Number(date), merge: parents.trim().includes(" ") };
+  });
+  return { commits: commits.reverse(), truncated: rows.length > MAX_COMMITS };
+}
+async function parentOf(root2, from) {
+  try {
+    return (await git(["rev-parse", "--verify", "--quiet", `${from}^`], root2)).trim();
+  } catch {
+    return (await git(["hash-object", "-t", "tree", "/dev/null"], root2)).trim();
+  }
+}
 var MAX_FILE_BYTES = 8 * 1024 * 1024;
 function fileAt(root2, ref, filePath) {
   if (!filePath || filePath.includes("\0")) return Promise.reject(new Error("bad path"));
@@ -384,6 +412,7 @@ async function uncommittedPaths(root2) {
 async function diff(root2, o) {
   const args = ["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "-M", `-U${o.context}`];
   if (o.ignoreWhitespace) args.push("-w");
+  if (o.commits) return git([...args, await parentOf(root2, o.commits.from), o.commits.to, "--"], root2);
   if (!o.worktree) return git([...args, `${o.base}${o.mode === "tips" ? ".." : "..."}${o.head}`, "--"], root2);
   const [tracked, added] = await Promise.all([
     git([...args, ...o.mode === "tips" ? [] : ["--merge-base"], o.base, "--"], root2),
@@ -473,9 +502,11 @@ var FEATURES = [
   ["Hide whitespace", (e) => e.type === "setting" && e["name"] === "ws"],
   ["Turn uncommitted changes off/on", (e) => e.type === "setting" && e["name"] === "wt"],
   ["Switch branches in the page", (e) => e.type === "refs"],
+  ["Pick one commit", (e) => e.type === "commits" && e["pick"] === "one"],
+  ["Pick a range of commits", (e) => e.type === "commits" && e["pick"] === "range"],
   ["Copy path", (e) => e.type === "copy-path"],
   ["Shortcut help", (e) => e.type === "help"],
-  ...["j", "k", "x", "o", "v", "/", "f", "N"].map((k) => [
+  ...["j", "k", "x", "o", "v", "/", "f", "N", "c", "[", "]"].map((k) => [
     `Shortcut ${k}`,
     (e) => e.type === "key" && e["key"] === k
   ])
@@ -899,6 +930,22 @@ function createHandler(config) {
     const [baseOk, headOk] = await Promise.all([isValidRef(base2, root2), isValidRef(head2, root2)]);
     if (!baseOk || !headOk) return send(res, 404, { error: `unknown branch or commit: ${baseOk ? head2 : base2}` });
     const context = Math.min(Math.max(Number.parseInt(q.get("ctx") ?? "3", 10) || 3, 0), MAX_CONTEXT);
+    const from = q.get("from");
+    const to = q.get("to");
+    if (from !== null || to !== null) {
+      const [fromOk, toOk] = await Promise.all([isValidRef(from, root2), isValidRef(to, root2)]);
+      if (!fromOk || !toOk) return send(res, 404, { error: `unknown commit: ${fromOk ? to : from}` });
+      const ignoreWhitespace = q.get("ws") === "1";
+      const patch2 = await diff(root2, {
+        base: base2,
+        head: head2,
+        mode: "pr",
+        context,
+        ignoreWhitespace,
+        commits: { from, to }
+      });
+      return send(res, 200, patch2, "text/plain");
+    }
     const patch = await diff(root2, {
       base: base2,
       head: head2,
@@ -934,6 +981,13 @@ function createHandler(config) {
       if (url.pathname === "/api/meta") return await meta(res);
       if (url.pathname === "/api/diff") return await diffRoute(url, res);
       if (url.pathname === "/api/review") return await reviewRoute(req, url, res);
+      if (url.pathname === "/api/commits") {
+        const base2 = url.searchParams.get("base");
+        const head2 = url.searchParams.get("head");
+        if (!await isValidRef(base2, root2) || !await isValidRef(head2, root2))
+          return send(res, 200, { commits: [], truncated: false });
+        return send(res, 200, await listCommits(root2, base2, head2));
+      }
       if (url.pathname === "/api/uncommitted") {
         const head2 = url.searchParams.get("head") ?? "";
         if (!await isCheckedOut(root2, head2)) return send(res, 200, { paths: null, skipped: [] });

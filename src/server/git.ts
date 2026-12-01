@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
-import type { CompareMode } from '../shared/api.ts';
+import type { CommitRange, Commits, CompareMode } from '../shared/api.ts';
 
 const MAX_BUFFER = 512 * 1024 * 1024;
 const BASE_GUESSES = ['main', 'master', 'develop', 'origin/main', 'origin/master'];
@@ -71,6 +71,43 @@ export async function listBranches(root: string): Promise<{ branches: string[]; 
     .map((r) => r.slice('refs/remotes/'.length))
     .filter((b) => locals.has(b.slice(b.indexOf('/') + 1)));
   return { branches, remoteCopies };
+}
+
+/** A branch can have thousands of commits; the picker lists the newest ones. */
+export const MAX_COMMITS = 300;
+
+/** Commits on `head` that `base` doesn't have, oldest first: the commits a PR would list. */
+export async function listCommits(root: string, base: string, head: string): Promise<Commits> {
+  // Fields split by \x1f, records by \x1e: neither appears in a commit subject or a name.
+  const out = await git(
+    [
+      'log',
+      '--no-color',
+      `--max-count=${MAX_COMMITS + 1}`,
+      '--format=%H%x1f%h%x1f%an%x1f%ct%x1f%P%x1f%s%x1e',
+      `${base}..${head}`,
+      '--',
+    ],
+    root,
+  );
+  const rows = out
+    .split('\x1e')
+    .map((r) => r.replace(/^\n/, ''))
+    .filter(Boolean);
+  const commits = rows.slice(0, MAX_COMMITS).map((row) => {
+    const [sha = '', short = '', author = '', date = '0', parents = '', subject = ''] = row.split('\x1f');
+    return { sha, short, subject, author, date: Number(date), merge: parents.trim().includes(' ') };
+  });
+  return { commits: commits.reverse(), truncated: rows.length > MAX_COMMITS };
+}
+
+/** What `from` was built on: its first parent, or an empty tree for a repo's first commit. */
+async function parentOf(root: string, from: string): Promise<string> {
+  try {
+    return (await git(['rev-parse', '--verify', '--quiet', `${from}^`], root)).trim();
+  } catch {
+    return (await git(['hash-object', '-t', 'tree', '/dev/null'], root)).trim();
+  }
 }
 
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
@@ -147,12 +184,15 @@ export interface DiffOptions {
   ignoreWhitespace: boolean;
   /** Compare against the files on disk (head must be checked out), including untracked ones. */
   worktree?: boolean;
+  /** Only these commits' changes, instead of the whole branch; `base`, `head`, `mode` and `worktree` are ignored. */
+  commits?: CommitRange;
 }
 
 export async function diff(root: string, o: DiffOptions): Promise<string> {
   // quotePath=false: git otherwise writes "café" as "caf\303\251", which the parser can't read back.
   const args = ['-c', 'core.quotePath=false', 'diff', '--no-color', '--no-ext-diff', '-M', `-U${o.context}`];
   if (o.ignoreWhitespace) args.push('-w');
+  if (o.commits) return git([...args, await parentOf(root, o.commits.from), o.commits.to, '--'], root);
   if (!o.worktree) return git([...args, `${o.base}${o.mode === 'tips' ? '..' : '...'}${o.head}`, '--'], root);
   // `--merge-base` compares from where the branch split off, like `base...head`, but to the files on disk.
   const [tracked, added] = await Promise.all([

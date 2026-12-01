@@ -1,5 +1,5 @@
 import type { DiffFile, Line } from '../diff/types.ts';
-import type { CompareMode, Meta, Note, Review } from '../shared/api.ts';
+import type { Commit, CommitRange, CompareMode, Meta, Note, Review } from '../shared/api.ts';
 
 export type { Note } from '../shared/api.ts';
 
@@ -89,6 +89,11 @@ export const state = {
   } as Meta,
   base: '',
   head: '',
+  /** Commits on the branch that the base doesn't have, oldest first: what the commit picker lists. */
+  commits: [] as Commit[],
+  commitsTruncated: false,
+  /** Only these commits' changes are on screen; null shows the whole branch. */
+  range: null as CommitRange | null,
   /** The pair currently on screen, so a reload of the same pair can keep what was collapsed. */
   loadedPair: null as string | null,
   files: [] as FileView[],
@@ -110,7 +115,12 @@ export const state = {
   search: { q: '', matches: [] as Match[], idx: -1 },
 };
 
-export const pairName = (): string => `${state.base}...${state.head}`;
+/**
+ * What notes and viewed files are saved under: the branch pair, or the picked commits. Commits are
+ * named by SHA, so their notes stay with them whichever branch you reach them from.
+ */
+export const pairName = (): string =>
+  state.range ? `${state.range.from}^..${state.range.to}` : `${state.base}...${state.head}`;
 export const fileKey = (path: string): string => `${path}|file|0`;
 export const visibleFiles = (): FileView[] => state.files.filter((f) => !f.hidden);
 export const fileOf = (el: Element): FileView =>

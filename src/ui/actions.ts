@@ -4,6 +4,7 @@ import { parsePatch } from '../diff/parse.ts';
 import type { DiffFile } from '../diff/types.ts';
 import type { ApiError, Uncommitted } from '../shared/api.ts';
 import { esc } from '../shared/html.ts';
+import { fetchCommits, rangeLabel, syncCommitsButton } from './commits.ts';
 import { $, $$, toast } from './dom.ts';
 import { goToFile, trackCurrent } from './navigation.ts';
 import { editorOpen } from './notes.ts';
@@ -94,13 +95,21 @@ function showLoadError(message: string): void {
 async function load(refresh: boolean, stale: () => boolean): Promise<void> {
   loading = true;
   const main = $('#files');
-  history.replaceState(null, '', `?${new URLSearchParams({ base: state.base, head: state.head })}`);
-  const { paths, skipped } = prefs.uncommitted ? await fetchUncommitted() : { paths: null, skipped: [] };
+  const range = state.range;
+  history.replaceState(null, '', `?${new URLSearchParams({ base: state.base, head: state.head, ...(range ?? {}) })}`);
+  // Picked commits are history: uncommitted changes aren't part of them.
+  const [{ paths, skipped }, commits] = await Promise.all([
+    prefs.uncommitted && !range ? fetchUncommitted() : { paths: null, skipped: [] },
+    fetchCommits(state.base, state.head),
+  ]);
   if (stale()) return;
+  state.commits = commits.commits;
+  state.commitsTruncated = commits.truncated;
+  syncCommitsButton();
   state.checkedOut = paths !== null;
   const uncommitted = paths?.length ? new Set(paths) : null;
   // On main with nothing uncommitted there's nothing to show: ask which branch to review.
-  if (state.base === state.head && !uncommitted) {
+  if (state.base === state.head && !uncommitted && !range) {
     state.uncommitted = null;
     state.shown = '';
     showUncommittedTag();
@@ -113,8 +122,9 @@ async function load(refresh: boolean, stale: () => boolean): Promise<void> {
     mode: prefs.mode,
     ws: prefs.ws ? '1' : '0',
     wt: uncommitted ? '1' : '0',
+    ...(range ?? {}),
   });
-  document.title = `Margin · ${state.head} vs ${state.base}`;
+  document.title = range ? `Margin · ${rangeLabel()} on ${state.head}` : `Margin · ${state.head} vs ${state.base}`;
 
   const t0 = performance.now();
   if (!refresh) main.innerHTML = '<p class="empty-state">Loading…</p>';

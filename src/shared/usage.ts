@@ -31,6 +31,7 @@ export type UsageEventType =
   // navigation and reading
   | 'file-focus' // path, add, del, collapsed, index, onScreen (files in view at the time)
   | 'refs' // base, head, via: input | swap | picker
+  | 'commits' // pick: all | one | range, via: menu | key
   | 'setting' // name, value
   | 'view' // view
   | 'collapse' // path, collapsed, via

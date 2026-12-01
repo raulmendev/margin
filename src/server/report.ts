@@ -35,9 +35,11 @@ const FEATURES: [string, (e: UsageEvent) => boolean][] = [
   ['Hide whitespace', (e) => e.type === 'setting' && e['name'] === 'ws'],
   ['Turn uncommitted changes off/on', (e) => e.type === 'setting' && e['name'] === 'wt'],
   ['Switch branches in the page', (e) => e.type === 'refs'],
+  ['Pick one commit', (e) => e.type === 'commits' && e['pick'] === 'one'],
+  ['Pick a range of commits', (e) => e.type === 'commits' && e['pick'] === 'range'],
   ['Copy path', (e) => e.type === 'copy-path'],
   ['Shortcut help', (e) => e.type === 'help'],
-  ...['j', 'k', 'x', 'o', 'v', '/', 'f', 'N'].map((k): [string, (e: UsageEvent) => boolean] => [
+  ...['j', 'k', 'x', 'o', 'v', '/', 'f', 'N', 'c', '[', ']'].map((k): [string, (e: UsageEvent) => boolean] => [
     `Shortcut ${k}`,
     (e) => e.type === 'key' && e['key'] === k,
   ]),

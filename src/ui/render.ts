@@ -200,7 +200,9 @@ export function renderAll(): void {
   const main = $('#files');
   state.files.forEach(clearWordRanges);
   if (!state.files.length) {
-    main.innerHTML = `<p class="empty-state">No differences between <b>${esc(state.head)}</b> and <b>${esc(state.base)}</b>.</p>`;
+    main.innerHTML = state.range
+      ? `<p class="empty-state">No changes in the picked commits${prefs.ws ? ' apart from whitespace' : ''}.</p>`
+      : `<p class="empty-state">No differences between <b>${esc(state.head)}</b> and <b>${esc(state.base)}</b>.</p>`;
   } else {
     main.innerHTML = state.files.map(fileShell).join('');
     for (const f of state.files) {

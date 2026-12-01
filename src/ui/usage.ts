@@ -72,7 +72,7 @@ const AREAS: [string, string][] = [
   ['.picker', 'branch-picker'],
 ];
 const INTERACTIVE =
-  'button, a, input, select, textarea, summary, label, [data-act], [data-branch], td.num[data-k], .titem';
+  'button, a, input, select, textarea, summary, label, [data-act], [data-branch], [data-commit], td.num[data-k], .titem';
 
 /** A short, stable name for what was clicked: the thing a person would say they clicked on. */
 function describe(el: Element): { target: string; area: string; interactive: boolean } {
@@ -87,6 +87,7 @@ function describe(el: Element): { target: string; area: string; interactive: boo
   let target: string;
   if (h.dataset['act']) target = `act:${h.dataset['act']}`;
   else if (h.dataset['branch']) target = 'picker-branch';
+  else if (h.dataset['commit']) target = 'commit';
   else if (is('td.num')) target = 'line-number';
   else if (is('.titem')) target = 'tree-file';
   else if (is('summary')) target = 'tree-folder';

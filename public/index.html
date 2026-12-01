@@ -49,6 +49,15 @@
         />
         <button id="swap" class="icon" title="Swap branches" aria-label="Swap branches">⇄</button>
         <datalist id="branches"></datalist>
+        <button id="commitsBtn" popovertarget="commitsMenu" hidden>All commits ▾</button>
+      </div>
+
+      <div id="commitsMenu" class="menu" popover>
+        <p class="menu-hint">
+          Pick a commit to see only its changes. <kbd>Shift</kbd>-click another to take in the ones between.
+          <kbd>[</kbd> <kbd>]</kbd> step through them.
+        </p>
+        <div id="commitList" class="commit-list"></div>
       </div>
 
       <div class="search">
@@ -152,6 +161,10 @@
         <dd>Filter files</dd>
         <dt><kbd>v</kbd></dt>
         <dd>Toggle unified / split</dd>
+        <dt><kbd>c</kbd></dt>
+        <dd>Pick commits</dd>
+        <dt><kbd>[</kbd> / <kbd>]</kbd></dt>
+        <dd>Previous / next commit (or back to all changes)</dd>
         <dt><kbd>N</kbd></dt>
         <dd>Open notes</dd>
         <dt>Click a line number</dt>

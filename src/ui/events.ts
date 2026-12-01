@@ -2,7 +2,9 @@
 
 import { type ExpandDirection, expandGap } from '../diff/expand.ts';
 import { prepareFile } from '../diff/prepare.ts';
+import type { CommitRange } from '../shared/api.ts';
 import { loadDiff, redraw, refreshIfChanged, setView, setViewed, syncViewButtons } from './actions.ts';
+import { rangeIndexes, rangeOf, renderCommitsMenu, syncCommitsButton } from './commits.ts';
 import { $, $$, debounce, toast } from './dom.ts';
 import { markMatches } from './highlights.ts';
 import { goToFile, stepFile, trackCurrent } from './navigation.ts';
@@ -42,8 +44,52 @@ function onRefChange(via: 'input' | 'swap' | 'picker'): void {
   if (!base || !head || (base === state.base && head === state.head)) return;
   state.base = base;
   state.head = head;
+  // Commits picked on another branch don't belong to this one.
+  state.range = null;
+  anchor = -1;
   track('refs', { base, head, via });
   void loadDiff();
+}
+
+/** Where a Shift-click range starts: the last commit picked with a plain click. */
+let anchor = -1;
+
+function pickCommits(range: CommitRange | null, via: 'menu' | 'key'): void {
+  const same = range?.from === state.range?.from && range?.to === state.range?.to;
+  $('#commitsMenu').hidePopover();
+  if (same) return;
+  state.range = range;
+  syncCommitsButton();
+  track('commits', { pick: !range ? 'all' : range.from === range.to ? 'one' : 'range', via });
+  void loadDiff();
+}
+
+/** `]` the next commit, `[` the previous; past either end, back to all changes. */
+function stepCommit(dir: 1 | -1): void {
+  const n = state.commits.length;
+  if (!n) return;
+  const at = rangeIndexes();
+  const i = at ? (dir === 1 ? at[1] + 1 : at[0] - 1) : dir === 1 ? 0 : n - 1;
+  anchor = i;
+  pickCommits(i < 0 || i >= n ? null : rangeOf(i, i), 'key');
+}
+
+function bindCommits(): void {
+  $('#commitsMenu').addEventListener('beforetoggle', (e) => {
+    if ((e as ToggleEvent).newState === 'open') renderCommitsMenu();
+  });
+  $('#commitList').addEventListener('click', (e) => {
+    const picked = (e.target as Element).closest<HTMLElement>('[data-commit]')?.dataset['commit'];
+    if (picked === undefined) return;
+    if (picked === 'all') {
+      anchor = -1;
+      return pickCommits(null, 'menu');
+    }
+    const i = Number(picked);
+    const from = e.shiftKey ? (anchor >= 0 ? anchor : (rangeIndexes()?.[0] ?? i)) : i;
+    if (!e.shiftKey) anchor = i;
+    pickCommits(rangeOf(from, i), 'menu');
+  });
 }
 
 function bindToolbar(): void {
@@ -140,7 +186,9 @@ async function showMore(f: FileView, gap: number, dir: ExpandDirection): Promise
   if (!f.content) {
     // With uncommitted changes in the diff, the new side is the file on disk.
     const wt = state.uncommitted ? '1' : '0';
-    const res = await fetch(`/api/file?${new URLSearchParams({ ref: state.head, path: f.path, wt })}`);
+    // With commits picked, the new side is the file as the last of them left it.
+    const ref = state.range?.to ?? state.head;
+    const res = await fetch(`/api/file?${new URLSearchParams({ ref, path: f.path, wt })}`);
     if (!res.ok) return toast("Couldn't load the file to show more lines");
     const text = await res.text();
     f.content = text.split('\n');
@@ -301,7 +349,7 @@ function bindKeyboard(): void {
     const typing = e.target instanceof Element && e.target.closest('input, textarea, select');
     if (typing || document.querySelector('dialog[open]') || e.metaKey || e.ctrlKey || e.altKey) return;
     const f = state.files[state.current];
-    if ('jkxov/fN?'.includes(e.key)) track('key', { key: e.key, via: 'shortcut' });
+    if ('jkxov/fN?c[]'.includes(e.key)) track('key', { key: e.key, via: 'shortcut' });
     switch (e.key) {
       case 'j':
         stepFile(1);
@@ -321,6 +369,15 @@ function bindKeyboard(): void {
         break;
       case 'v':
         setView(prefs.view === 'split' ? 'unified' : 'split');
+        break;
+      case 'c':
+        if (!$('#commitsBtn').hidden) $('#commitsMenu').showPopover();
+        break;
+      case ']':
+        stepCommit(1);
+        break;
+      case '[':
+        stepCommit(-1);
         break;
       case '/':
         input('#q').focus();
@@ -346,6 +403,7 @@ function bindKeyboard(): void {
 export function bindEvents(): void {
   whenSaveFails(() => toast("Couldn't save notes — is margin still running?"));
   bindToolbar();
+  bindCommits();
   bindSidebar();
   bindFiles();
   bindDialogs();

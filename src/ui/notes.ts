@@ -2,6 +2,7 @@
 
 import { snippetFor } from '../diff/prepare.ts';
 import { treeOrder } from '../diff/parse.ts';
+import { commitSpan, rangeLabel } from './commits.ts';
 import { $ } from './dom.ts';
 import { rerenderFile } from './render.ts';
 import { type FileView, type Note, type NoteTarget, notesFor, saveReview, state } from './state.ts';
@@ -96,7 +97,9 @@ export function deleteNote(file: FileView, id: string): void {
 export function buildMarkdown(): string {
   const summary = state.summary.trim();
   const out = [
-    `# Review notes: \`${state.head}\` vs \`${state.base}\``,
+    state.range
+      ? `# Review notes: ${rangeLabel().toLowerCase()} on \`${state.head}\` (${commitSpan()})`
+      : `# Review notes: \`${state.head}\` vs \`${state.base}\``,
     '',
     `_${state.meta.repo} · ${new Date().toLocaleDateString()}_`,
     '',

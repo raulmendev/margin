@@ -1,9 +1,18 @@
 import { readFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
-import type { ApiError, Meta, ReportResult, Review, Uncommitted } from '../shared/api.ts';
+import type { ApiError, Commits, Meta, ReportResult, Review, Uncommitted } from '../shared/api.ts';
 import { analyticsOn, appendStats, parseStats, setAnalytics } from './analytics.ts';
-import { diff, fileAt, fileOnDisk, isCheckedOut, isValidRef, listBranches, uncommittedPaths } from './git.ts';
+import {
+  diff,
+  fileAt,
+  fileOnDisk,
+  isCheckedOut,
+  isValidRef,
+  listBranches,
+  listCommits,
+  uncommittedPaths,
+} from './git.ts';
 import { MAX_REVIEW_BYTES, parseReview, readReview, writeReview } from './reviews.ts';
 import { buildReport } from './report.ts';
 import { appendBatch, parseBatch, readSessions, saveReport } from './usage-store.ts';
@@ -25,7 +34,7 @@ export interface AppConfig {
   record: boolean;
 }
 
-type Body = string | Meta | Review | ReportResult | Uncommitted | ApiError | null;
+type Body = string | Meta | Review | ReportResult | Uncommitted | Commits | ApiError | null;
 
 function send(res: ServerResponse, status: number, body: Body, type = 'application/json'): void {
   res.writeHead(status, { 'content-type': `${type}; charset=utf-8`, 'cache-control': 'no-store' });
@@ -82,6 +91,23 @@ export function createHandler(config: AppConfig) {
     const [baseOk, headOk] = await Promise.all([isValidRef(base, root), isValidRef(head, root)]);
     if (!baseOk || !headOk) return send(res, 404, { error: `unknown branch or commit: ${baseOk ? head : base}` });
     const context = Math.min(Math.max(Number.parseInt(q.get('ctx') ?? '3', 10) || 3, 0), MAX_CONTEXT);
+    // Picked commits: only what they changed, whatever the branches.
+    const from = q.get('from');
+    const to = q.get('to');
+    if (from !== null || to !== null) {
+      const [fromOk, toOk] = await Promise.all([isValidRef(from, root), isValidRef(to, root)]);
+      if (!fromOk || !toOk) return send(res, 404, { error: `unknown commit: ${fromOk ? to : from}` });
+      const ignoreWhitespace = q.get('ws') === '1';
+      const patch = await diff(root, {
+        base: base!,
+        head: head!,
+        mode: 'pr',
+        context,
+        ignoreWhitespace,
+        commits: { from: from!, to: to! },
+      });
+      return send(res, 200, patch, 'text/plain');
+    }
     const patch = await diff(root, {
       base: base!,
       head: head!,
@@ -122,6 +148,13 @@ export function createHandler(config: AppConfig) {
       if (url.pathname === '/api/meta') return await meta(res);
       if (url.pathname === '/api/diff') return await diffRoute(url, res);
       if (url.pathname === '/api/review') return await reviewRoute(req, url, res);
+      if (url.pathname === '/api/commits') {
+        const base = url.searchParams.get('base');
+        const head = url.searchParams.get('head');
+        if (!(await isValidRef(base, root)) || !(await isValidRef(head, root)))
+          return send(res, 200, { commits: [], truncated: false });
+        return send(res, 200, await listCommits(root, base!, head!));
+      }
       if (url.pathname === '/api/uncommitted') {
         const head = url.searchParams.get('head') ?? '';
         if (!(await isCheckedOut(root, head))) return send(res, 200, { paths: null, skipped: [] });

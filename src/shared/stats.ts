@@ -27,7 +27,7 @@ const AREAS = [
   'page',
 ] as const;
 const PASTE_TARGETS = ['note-editor', 'summary', 'search', 'filter', 'branch', 'other'] as const;
-const SHORTCUTS = ['j', 'k', 'x', 'o', 'v', '/', 'f', 'N', '?', 'Enter', 'Shift+Enter'] as const;
+const SHORTCUTS = ['j', 'k', 'x', 'o', 'v', '/', 'f', 'N', '?', 'c', '[', ']', 'Enter', 'Shift+Enter'] as const;
 const SETTINGS: Record<string, readonly string[]> = {
   ctx: ['3', '10', 'full'],
   mode: ['pr', 'tips'],
@@ -53,6 +53,7 @@ export const STAT_KEYS: ReadonlySet<string> = new Set([
   'errors',
   'branch-picker',
   ...['input', 'swap', 'picker'].map((v) => `refs.${v}`),
+  ...['all', 'one', 'range'].map((v) => `commits.${v}`),
   ...Object.entries(SETTINGS).flatMap(([name, values]) => values.map((v) => `setting.${name}.${v}`)),
   'view.unified',
   'view.split',
@@ -93,7 +94,7 @@ export const STAT_KEYS: ReadonlySet<string> = new Set([
 
 /** Click targets are names from Margin's own page (`act:viewed`, `#swap`), never text or paths. */
 const CLICK_TARGET =
-  /^click\.target\.(act:[a-z-]{1,24}|#[A-Za-z]{1,24}|view:(unified|split)|line-number|tree-file|tree-folder|picker-branch)$/;
+  /^click\.target\.(act:[a-z-]{1,24}|#[A-Za-z]{1,24}|view:(unified|split)|line-number|tree-file|tree-folder|picker-branch|commit)$/;
 
 export const isStatKey = (key: string): boolean => STAT_KEYS.has(key) || CLICK_TARGET.test(key);
 
@@ -129,6 +130,9 @@ export function statsFor(e: UsageEvent): Counts {
       break;
     case 'refs':
       add(`refs.${one(['input', 'swap', 'picker'], e['via'])}`);
+      break;
+    case 'commits':
+      add(`commits.${one(['all', 'one', 'range'], e['pick'])}`);
       break;
     case 'setting': {
       const name = String(e['name']);

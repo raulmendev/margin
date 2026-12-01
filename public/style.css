@@ -166,6 +166,79 @@ kbd {
   inset: 48px 16px auto auto;
   width: 360px;
 }
+#commitsMenu {
+  inset: 48px auto auto 50%;
+  translate: -50% 0;
+  width: min(560px, calc(100vw - 32px));
+  max-height: min(70vh, 640px);
+  overflow: auto;
+}
+.menu-hint {
+  margin: 0 0 10px;
+  color: var(--muted);
+}
+.commit-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+/* One commit: short SHA, subject, and who made it when, on one line. */
+.commit-row {
+  display: grid;
+  grid-template-columns: 64px 1fr auto;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  border-color: transparent;
+  background: none;
+}
+.commit-row.all {
+  grid-template-columns: 1fr auto;
+  margin-bottom: 4px;
+  border-bottom-color: var(--border);
+  border-radius: 7px 7px 0 0;
+}
+.commit-row code {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.commit-row .subj {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.commit-row .by {
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.commit-row .tag {
+  margin-left: 4px;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+.commit-row.on {
+  background: var(--accent-soft);
+}
+.commit-row.on code {
+  color: var(--accent);
+}
+.commit-list .fine {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+/* Picked commits: the button stands out, so a partial diff never passes for the whole branch. */
+#commitsBtn.changed {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
 .menu-row {
   display: flex;
   align-items: center;
