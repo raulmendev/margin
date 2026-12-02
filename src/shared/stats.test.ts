@@ -19,6 +19,7 @@ describe('statsFor', () => {
     expect(statsFor(ev('copy', { area: 'file-body', chars: 42 }))).toEqual({ 'copy.file-body': 1, 'copy.chars': 42 });
     expect(statsFor(ev('search', { q: SECRET, matches: 0 }))).toEqual({ search: 1, 'search.no-matches': 1 });
     expect(statsFor(ev('commits', { pick: 'range', via: 'menu' }))).toEqual({ 'commits.range': 1 });
+    expect(statsFor(ev('note-resolve', { path: SECRET, side: 'new', resolved: true }))).toEqual({ 'note.resolve': 1 });
     expect(statsFor(ev('commits', { pick: SECRET, via: 'menu' }))).toEqual({});
   });
 

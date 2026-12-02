@@ -863,6 +863,38 @@ tr.note-row td {
   padding: 1px 7px;
   background: transparent;
 }
+/* Resolved: folded to one muted line, opened by a click. */
+.note.resolved {
+  background: var(--panel);
+  border-color: var(--border);
+  padding: 4px 12px;
+}
+.note.resolved summary {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 12px;
+}
+.note.resolved .tick {
+  color: var(--add-fg);
+}
+.note.resolved .gist {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.note.resolved[open] .gist {
+  display: none;
+}
+.note.resolved[open] {
+  padding-bottom: 8px;
+}
+.note.resolved .text {
+  margin-top: 4px;
+}
 .note-editor textarea {
   width: 100%;
   min-height: 70px;

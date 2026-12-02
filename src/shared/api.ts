@@ -73,6 +73,8 @@ export interface Note {
   snippet: string;
   text: string;
   created: number;
+  /** When it was marked resolved, like a resolved conversation on GitHub; absent while open. */
+  resolved?: number;
 }
 
 /** What is saved per branch pair, on disk in the repo's .git folder. */

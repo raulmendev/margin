@@ -90,7 +90,7 @@ function describe(el: Element): { target: string; area: string; interactive: boo
   else if (h.dataset['commit']) target = 'commit';
   else if (is('td.num')) target = 'line-number';
   else if (is('.titem')) target = 'tree-file';
-  else if (is('summary')) target = 'tree-folder';
+  else if (is('summary')) target = h.closest('.note') ? 'resolved-note' : 'tree-folder';
   else if (h.dataset['view']) target = `view:${h.dataset['view']}`;
   else if (h.id) target = `#${h.id}`;
   else if (h.closest('label')?.querySelector('input')?.id)

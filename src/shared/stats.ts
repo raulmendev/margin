@@ -78,6 +78,8 @@ export const STAT_KEYS: ReadonlySet<string> = new Set([
   'note.edit',
   'note.delete',
   'note.cancel',
+  'note.resolve',
+  'note.unresolve',
   'note.chars',
   'notes-dialog',
   'notes-export.copy',
@@ -94,7 +96,7 @@ export const STAT_KEYS: ReadonlySet<string> = new Set([
 
 /** Click targets are names from Margin's own page (`act:viewed`, `#swap`), never text or paths. */
 const CLICK_TARGET =
-  /^click\.target\.(act:[a-z-]{1,24}|#[A-Za-z]{1,24}|view:(unified|split)|line-number|tree-file|tree-folder|picker-branch|commit)$/;
+  /^click\.target\.(act:[a-z-]{1,24}|#[A-Za-z]{1,24}|view:(unified|split)|line-number|tree-file|tree-folder|resolved-note|picker-branch|commit)$/;
 
 export const isStatKey = (key: string): boolean => STAT_KEYS.has(key) || CLICK_TARGET.test(key);
 
@@ -181,6 +183,9 @@ export function statsFor(e: UsageEvent): Counts {
       break;
     case 'note-cancel':
       add('note.cancel');
+      break;
+    case 'note-resolve':
+      add(e['resolved'] === true ? 'note.resolve' : 'note.unresolve');
       break;
     case 'note-delete':
       add('note.delete');

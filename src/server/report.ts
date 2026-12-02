@@ -22,6 +22,7 @@ const FEATURES: [string, (e: UsageEvent) => boolean][] = [
   ['Line note', (e) => e.type === 'note-save' && e['action'] === 'add' && e['side'] !== 'file'],
   ['File note', (e) => e.type === 'note-save' && e['action'] === 'add' && e['side'] === 'file'],
   ['Edit a note', (e) => e.type === 'note-save' && e['action'] === 'edit'],
+  ['Resolve a note', (e) => e.type === 'note-resolve' && e['resolved'] === true],
   ['Notes dialog', (e) => e.type === 'notes-dialog'],
   ['Copy notes as Markdown', (e) => e.type === 'notes-export' && e['how'] === 'copy'],
   ['Download notes', (e) => e.type === 'notes-export' && e['how'] === 'download'],

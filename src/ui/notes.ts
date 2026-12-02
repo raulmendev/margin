@@ -94,6 +94,17 @@ export function deleteNote(file: FileView, id: string): void {
   rerenderFile(file);
 }
 
+/** Mark a note resolved, or open it again. */
+export function setResolved(file: FileView, id: string, resolved: boolean): void {
+  const note = state.notes.find((n) => n.id === id);
+  if (!note) return;
+  track('note-resolve', { path: file.path, side: note.side, resolved });
+  if (resolved) note.resolved = Date.now();
+  else delete note.resolved;
+  saveReview();
+  rerenderFile(file);
+}
+
 export function buildMarkdown(): string {
   const summary = state.summary.trim();
   const out = [
@@ -105,9 +116,12 @@ export function buildMarkdown(): string {
     '',
   ];
   if (summary) out.push('## Summary', '', summary, '');
-  for (const path of [...state.notesByPath.keys()].sort(treeOrder)) {
+  // Resolved notes are settled: whoever reads this only needs what's still open.
+  const open = state.notes.filter((n) => !n.resolved);
+  const resolved = state.notes.length - open.length;
+  for (const [path, list] of [...Map.groupBy(open, (n) => n.path)].sort(([a], [b]) => treeOrder(a, b))) {
     out.push(`## \`${path}\``, '');
-    const notes = state.notesByPath.get(path)!.toSorted((a, b) => a.line - b.line || a.created - b.created);
+    const notes = list.toSorted((a, b) => a.line - b.line || a.created - b.created);
     for (const n of notes) {
       if (n.side === 'file') {
         out.push(n.text, '');
@@ -118,6 +132,7 @@ export function buildMarkdown(): string {
       out.push(n.text, '');
     }
   }
+  if (resolved) out.push(`_${resolved} resolved note${resolved === 1 ? '' : 's'} left out._`);
   if (!state.notes.length && !summary) out.push('_No notes yet. Click a line number in the diff to add one._');
   return out.join('\n').trimEnd() + '\n';
 }

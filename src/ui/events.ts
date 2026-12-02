@@ -17,6 +17,7 @@ import {
   openEditor,
   openNotesDialog,
   saveEditor,
+  setResolved,
 } from './notes.ts';
 import { renderBody, setAllCollapsed, setCollapsed } from './render.ts';
 import { runSearch, searchActive, stepMatch } from './search.ts';
@@ -276,6 +277,11 @@ function bindFiles(): void {
       }
       case 'del-note':
         if (noteId) deleteNote(f, noteId);
+        break;
+      case 'resolve-note':
+      case 'unresolve-note':
+        if (noteId)
+          setResolved(f, noteId, target.closest<HTMLElement>('[data-act]')!.dataset['act'] === 'resolve-note');
         break;
     }
   });

@@ -72,6 +72,8 @@ var STAT_KEYS = /* @__PURE__ */ new Set([
   "note.edit",
   "note.delete",
   "note.cancel",
+  "note.resolve",
+  "note.unresolve",
   "note.chars",
   "notes-dialog",
   "notes-export.copy",
@@ -85,7 +87,7 @@ var STAT_KEYS = /* @__PURE__ */ new Set([
   ...PASTE_TARGETS.map((t) => `paste.${t}`),
   "paste.chars"
 ]);
-var CLICK_TARGET = /^click\.target\.(act:[a-z-]{1,24}|#[A-Za-z]{1,24}|view:(unified|split)|line-number|tree-file|tree-folder|picker-branch|commit)$/;
+var CLICK_TARGET = /^click\.target\.(act:[a-z-]{1,24}|#[A-Za-z]{1,24}|view:(unified|split)|line-number|tree-file|tree-folder|resolved-note|picker-branch|commit)$/;
 var isStatKey = (key) => STAT_KEYS.has(key) || CLICK_TARGET.test(key);
 function addCounts(into, more) {
   for (const [k, n] of Object.entries(more)) into[k] = (into[k] ?? 0) + n;
@@ -489,6 +491,7 @@ var FEATURES = [
   ["Line note", (e) => e.type === "note-save" && e["action"] === "add" && e["side"] !== "file"],
   ["File note", (e) => e.type === "note-save" && e["action"] === "add" && e["side"] === "file"],
   ["Edit a note", (e) => e.type === "note-save" && e["action"] === "edit"],
+  ["Resolve a note", (e) => e.type === "note-resolve" && e["resolved"] === true],
   ["Notes dialog", (e) => e.type === "notes-dialog"],
   ["Copy notes as Markdown", (e) => e.type === "notes-export" && e["how"] === "copy"],
   ["Download notes", (e) => e.type === "notes-export" && e["how"] === "download"],

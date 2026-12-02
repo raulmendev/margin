@@ -47,6 +47,7 @@ export type UsageEventType =
   | 'note-save' // action: add | edit | delete, side, chars
   | 'note-cancel' // side
   | 'note-delete' // side
+  | 'note-resolve' // path, side, resolved
   | 'notes-dialog'
   | 'notes-export' // how: copy | download, notes
   | 'notes-clear' // notes

@@ -45,6 +45,9 @@ your `origin/…` branches; nothing else Margin does changes your repo. `margin 
 - Search across the whole diff with match count and next/previous.
 - Click any line number to leave a note. **Notes** collects them, with the code each one
   refers to, as Markdown you can copy or download and send to someone.
+- **Resolve** a note once it's dealt with, like a resolved conversation on GitHub: it folds to one
+  line (click to read it, **Unresolve** to open it again), drops out of the note counts, and is
+  left out of the Markdown.
 - Show the code around a change: **File start** reveals the imports at the top, and each hidden
   stretch between or after changes can be opened 20 lines at a time or all at once.
 - Uncommitted changes included: when the branch you're reviewing is the one checked out, the diff

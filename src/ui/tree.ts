@@ -11,10 +11,13 @@ interface Folder {
 }
 
 function itemInner(f: FileView): string {
-  const notes = state.notesByPath.get(f.path)?.length ?? 0;
+  const all = state.notesByPath.get(f.path) ?? [];
+  // Only open notes are counted; a file whose notes are all resolved shows none.
+  const notes = all.filter((n) => !n.resolved).length;
+  const resolved = all.length - notes;
   return `<span class="tcheck">${isViewed(f) ? '✓' : ''}</span>${statusBadge(f)}
     <span class="tname">${esc(f.path.split('/').pop() ?? f.path)}</span>
-    ${notes ? `<span class="tnotes" title="${notes} note(s)">✎ ${notes}</span>` : ''}
+    ${notes ? `<span class="tnotes" title="${notes} open note(s)${resolved ? `, ${resolved} resolved` : ''}">✎ ${notes}</span>` : ''}
     ${countsHtml(f.add, f.del)}`;
 }
 
@@ -62,7 +65,9 @@ export function updateProgress(): void {
   $('#progressText').textContent = total ? `${done} of ${total} files viewed` : 'No files';
   $('#totals').innerHTML = total ? countsHtml(add, del) : '';
   $('#progressBar').style.width = total ? `${(done / total) * 100}%` : '0';
-  $('#notesCount').textContent = String(state.notes.length);
+  const open = state.notes.filter((n) => !n.resolved).length;
+  $('#notesCount').textContent = String(open);
+  $('#notesBtn').title = `${open} open note${open === 1 ? '' : 's'}, ${state.notes.length - open} resolved`;
 }
 
 export function applyFilter(): void {
