@@ -1,5 +1,6 @@
 // Things the reader does that touch several parts of the page at once.
 
+import { canExpand } from '../diff/expand.ts';
 import { parsePatch } from '../diff/parse.ts';
 import type { DiffFile } from '../diff/types.ts';
 import type { ApiError, Uncommitted } from '../shared/api.ts';
@@ -47,6 +48,40 @@ function showBranchPicker(): void {
 async function fetchUncommitted(): Promise<Uncommitted> {
   const res = await fetch(`/api/uncommitted?${new URLSearchParams({ head: state.head })}`);
   return res.ok ? ((await res.json()) as Uncommitted) : { paths: null, skipped: [] };
+}
+
+/** The new version of a file, one string per line, as the diff on screen sees it; undefined if it can't be read. */
+export async function fetchContent(path: string): Promise<string[] | undefined> {
+  // With uncommitted changes in the diff, the new side is the file on disk.
+  const wt = state.uncommitted ? '1' : '0';
+  // With commits picked, the new side is the file as the last of them left it.
+  const ref = state.range?.to ?? state.head;
+  const res = await fetch(`/api/file?${new URLSearchParams({ ref, path, wt })}`).catch(() => null);
+  if (!res?.ok) return undefined;
+  const text = await res.text();
+  const lines = text.split('\n');
+  if (text.endsWith('\n')) lines.pop();
+  return lines;
+}
+
+/** Past this many files, the rest fetch their text only when you show more lines. */
+const MAX_PREFETCH = 300;
+
+/**
+ * Every shown file's text, fetched before drawing so each change can show the blocks it sits in
+ * (a header appearing later would push the code down while you read).
+ */
+async function fetchContents(files: DiffFile[]): Promise<Map<string, string[]>> {
+  const queue = files.filter((f) => canExpand(f) && !f.big).slice(0, MAX_PREFETCH);
+  const out = new Map<string, string[]>();
+  const worker = async (): Promise<void> => {
+    for (let f = queue.shift(); f; f = queue.shift()) {
+      const content = await fetchContent(f.path);
+      if (content) out.set(f.path, content);
+    }
+  };
+  await Promise.all(Array.from({ length: 8 }, worker));
+  return out;
 }
 
 /** A file's diff as text, to tell whether it changed between two loads. */
@@ -167,6 +202,7 @@ async function load(refresh: Refresh, stale: () => boolean): Promise<void> {
   if (refresh === 'check') return setPending(true);
   // Redrawing would throw away a note you're typing.
   if (editorOpen()) return;
+  const shownBefore = state.shown;
   state.shown = shown;
   setPending(false);
   state.uncommitted = uncommitted;
@@ -181,18 +217,21 @@ async function load(refresh: Refresh, stale: () => boolean): Promise<void> {
       `Left out ${skipped.length} new file${skipped.length === 1 ? '' : 's'} over 1 MB or past the first 300: ${skipped.slice(0, 3).join(', ')}${skipped.length > 3 ? '…' : ''}`,
     );
 
+  const files = parsePatch(patch);
+  const sigs = new Map(files.map((f) => [f.path, signature(f)]));
+  const [contents] = await Promise.all([fetchContents(files), refresh ? undefined : loadReview()]);
+  if (stale()) return;
+  // A note opened while the files loaded would be thrown away: leave the changes waiting instead.
+  if (refresh && editorOpen()) {
+    state.shown = shownBefore;
+    return setPending(true);
+  }
   // Reloading the same pair (context or whitespace change) keeps what you had collapsed.
   const keepCollapsed =
     state.loadedPair === pairName() ? new Set(state.files.filter((f) => f.collapsed).map((f) => f.path)) : null;
-  const files = parsePatch(patch);
-  const sigs = new Map(files.map((f) => [f.path, signature(f)]));
   // A refresh keeps your place: the file at the top of the screen, and how far into it you were.
   const anchor = refresh ? state.files[state.current] : undefined;
   const offset = anchor ? main.scrollTop - anchor.sec.offsetTop : 0;
-  if (!refresh) {
-    await loadReview();
-    if (stale()) return;
-  }
   // A file you marked viewed that changed since is back to unviewed, like on GitHub.
   const changed = refresh
     ? files.filter(
@@ -202,9 +241,11 @@ async function load(refresh: Refresh, stale: () => boolean): Promise<void> {
   for (const f of changed) state.viewed.delete(f.path);
   if (changed.length) saveReview();
   state.sigs = sigs;
-  state.files = files.map((f) =>
-    toView(f, keepCollapsed ? keepCollapsed.has(f.path) && !changed.includes(f) : isViewed(f) || f.big),
-  );
+  state.files = files.map((f) => {
+    const view = toView(f, keepCollapsed ? keepCollapsed.has(f.path) && !changed.includes(f) : isViewed(f) || f.big);
+    view.content = contents.get(f.path);
+    return view;
+  });
   state.loadedPair = pairName();
   state.current = -1;
   redraw();

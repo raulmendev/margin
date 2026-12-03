@@ -3,7 +3,16 @@
 import { type ExpandDirection, expandGap } from '../diff/expand.ts';
 import { prepareFile } from '../diff/prepare.ts';
 import type { CommitRange } from '../shared/api.ts';
-import { applyRefresh, loadDiff, redraw, refreshIfChanged, setView, setViewed, syncViewButtons } from './actions.ts';
+import {
+  applyRefresh,
+  fetchContent,
+  loadDiff,
+  redraw,
+  refreshIfChanged,
+  setView,
+  setViewed,
+  syncViewButtons,
+} from './actions.ts';
 import { rangeIndexes, rangeOf, renderCommitsMenu, syncCommitsButton } from './commits.ts';
 import { $, $$, debounce, toast } from './dom.ts';
 import { markMatches } from './highlights.ts';
@@ -191,17 +200,8 @@ function bindSidebar(): void {
 
 /** Reveal hidden unchanged lines in a file, fetching its full text the first time. */
 async function showMore(f: FileView, gap: number, dir: ExpandDirection): Promise<void> {
-  if (!f.content) {
-    // With uncommitted changes in the diff, the new side is the file on disk.
-    const wt = state.uncommitted ? '1' : '0';
-    // With commits picked, the new side is the file as the last of them left it.
-    const ref = state.range?.to ?? state.head;
-    const res = await fetch(`/api/file?${new URLSearchParams({ ref, path: f.path, wt })}`);
-    if (!res.ok) return toast("Couldn't load the file to show more lines");
-    const text = await res.text();
-    f.content = text.split('\n');
-    if (text.endsWith('\n')) f.content.pop();
-  }
+  f.content ??= await fetchContent(f.path);
+  if (!f.content) return toast("Couldn't load the file to show more lines");
   const before = f.hunks.reduce((n, h) => n + h.lines.length, 0);
   expandGap(f, gap, dir, f.content);
   track('expand', { path: f.path, gap, dir, lines: f.hunks.reduce((n, h) => n + h.lines.length, 0) - before });

@@ -843,6 +843,28 @@ tr.hunk:first-child td {
 tr.hunk .fn {
   color: var(--text);
 }
+/* The blocks a change sits in, under its header: like an editor's sticky scroll, quieter than code. */
+tr.scope td {
+  background: var(--hunk-bg);
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
+}
+td.scope-num {
+  text-align: right;
+  padding: 0 8px;
+  color: var(--muted);
+  font-size: 11.5px;
+  user-select: none;
+}
+td.scope-code {
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0 12px 0 26px;
+  opacity: 0.85;
+}
+table.split td.scope-code {
+  padding-left: 10px;
+}
 
 /* ---------- search highlights ---------- */
 ::highlight(margin-hit) {

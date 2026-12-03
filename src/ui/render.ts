@@ -3,7 +3,10 @@
 import { changeBlocks } from '../diff/change-blocks.ts';
 import { EXPAND_STEP, type Gap, gapsOf } from '../diff/expand.ts';
 import { prepareFile } from '../diff/prepare.ts';
+import { hunkScope, type ScopeLine } from '../diff/scope.ts';
 import type { DiffFile, Hunk, Line } from '../diff/types.ts';
+import { langFor } from '../highlight/languages.ts';
+import { highlightLine } from '../highlight/tokenizer.ts';
 import { esc } from '../shared/html.ts';
 import { $, $$ } from './dom.ts';
 import { clearWordRanges, markChangedWords, markMatches } from './highlights.ts';
@@ -52,21 +55,33 @@ function gapRow(gap: Gap, last: boolean): string {
 }
 
 /** Each hunk with its header, preceded by the hidden-lines row before it, plus the row after the last. */
-function hunksWithGaps(f: FileView, row: (h: Hunk) => string): string {
+function hunksWithGaps(f: FileView, split: boolean, row: (h: Hunk) => string): string {
   const gaps = new Map(gapsOf(f, f.content?.length).map((g) => [g.index, g]));
+  const lang = langFor(f.path);
   let html = '';
   f.hunks.forEach((h, k) => {
     const gap = gaps.get(k);
     if (gap) html += gapRow(gap, false);
-    html += hunkRow(h) + row(h);
+    // The blocks the change sits in: the function, loop or condition you'd otherwise scroll up for.
+    const scope = f.content ? hunkScope(h, f.content) : [];
+    html += hunkRow(h, f.content !== undefined) + scope.map((s) => scopeRow(s, split, lang)).join('') + row(h);
   });
   const end = gaps.get(f.hunks.length);
   return html + (end ? gapRow(end, true) : '');
 }
 
-function hunkRow(h: Hunk): string {
+/** Git's guess at the enclosing function (often just the last unindented line) only shows when the file's text isn't known. */
+function hunkRow(h: Hunk, scoped: boolean): string {
   const range = h.newLen ? `Lines ${h.newStart}–${h.newStart + h.newLen - 1}` : `Removed at line ${h.oldStart}`;
-  return `<tr class="hunk"><td colspan="4">${range}${h.fn ? ` · <span class="fn">${esc(h.fn)}</span>` : ''}</td></tr>`;
+  const fn = h.fn && !scoped ? ` · <span class="fn">${esc(h.fn)}</span>` : '';
+  return `<tr class="hunk"><td colspan="4">${range}${fn}</td></tr>`;
+}
+
+/** An enclosing block's opening line, numbered in the new file. Not a diff line: no notes, no search. */
+function scopeRow(s: ScopeLine, split: boolean, lang: ReturnType<typeof langFor>): string {
+  const code = `<td class="scope-code" colspan="${split ? 3 : 2}">${highlightLine(s.text, [], lang).html}</td>`;
+  const num = `<td class="scope-num">${s.num}</td>`;
+  return `<tr class="scope" title="Line ${s.num}: the block this change is in">${split ? num : `<td class="scope-num"></td>${num}`}${code}</tr>`;
 }
 
 const typeClass = (l: Line): string => (l.t === 'ctx' ? '' : l.t);
@@ -78,7 +93,7 @@ const codeCell = (l: Line): string =>
 function unifiedTable(f: FileView): string {
   let html =
     '<table class="diff"><colgroup><col class="num"><col class="num"><col class="sign"><col></colgroup><tbody>';
-  html += hunksWithGaps(f, (h) => {
+  html += hunksWithGaps(f, false, (h) => {
     let rows = '';
     for (const l of h.lines) {
       const sign = `<td class="sign ${typeClass(l)}">${SHOWN_SIGN[l.t]}</td>`;
@@ -93,7 +108,7 @@ function splitTable(f: FileView): string {
   let html = '<table class="diff split"><colgroup><col class="num"><col><col class="num"><col></colgroup><tbody>';
   const side = (l: Line | undefined, n: number | undefined): string =>
     l ? numCell(l, n) + codeCell(l) : '<td class="num blank"></td><td class="code blank"></td>';
-  html += hunksWithGaps(f, (h) => {
+  html += hunksWithGaps(f, true, (h) => {
     let rows = '';
     for (const block of changeBlocks(h.lines)) {
       if (block.kind === 'ctx') {
