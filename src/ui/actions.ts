@@ -312,8 +312,11 @@ export function setViewed(f: FileView, viewed: boolean, via: 'checkbox' | 'x'): 
   if (viewed) goToFile(f);
 }
 
-/** Coming back to the tab: your files may have changed while you were away. Only flags it, never redraws. */
+/**
+ * Your files or the branches may have changed: edits on disk, or new commits from another checkout,
+ * a worktree or a fetch. Only flags it, never redraws. Nothing to compare against until a diff is on screen.
+ */
 export function refreshIfChanged(): void {
-  if (loading || !prefs.uncommitted || !state.checkedOut) return;
+  if (loading || !state.loadedPair) return;
   void loadDiff({ refresh: 'check' });
 }
