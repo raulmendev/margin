@@ -276,11 +276,29 @@ kbd {
   font-size: 11.5px;
 }
 /* Files changed on disk: the diff waits for you to ask, so the code never jumps while you read. */
+/* Its own color and a pulse, so it's noticed without anything on the page moving. */
 #refreshBtn.pending {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  color: var(--accent);
+  background: var(--hit-cur);
+  border-color: var(--hit-cur);
+  color: light-dark(#fff, #0d1014);
   font-weight: 600;
+  animation: pending-pulse 1.6s ease-out infinite;
+}
+#refreshBtn.pending:hover {
+  filter: brightness(1.08);
+}
+@keyframes pending-pulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--hit-cur) 70%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 10px transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #refreshBtn.pending {
+    animation: none;
+  }
 }
 /* "View" shows a dot when a setting differs from the defaults, so hidden settings never surprise. */
 #viewBtn.changed::after {

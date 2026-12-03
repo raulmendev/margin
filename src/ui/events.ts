@@ -37,6 +37,8 @@ import { applyFilter } from './tree.ts';
 import { setCounting, track } from './usage.ts';
 
 const input = (sel: string): HTMLInputElement => $<HTMLInputElement>(sel);
+/** How often an open tab looks for files changed on disk. */
+const CHECK_MS = 5000;
 
 /** Load whatever is in the Compare / Base boxes, if it changed. */
 function onRefChange(via: 'input' | 'swap' | 'picker'): void {
@@ -122,6 +124,10 @@ function bindToolbar(): void {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') refreshIfChanged();
   });
+  // And while you read: a check never redraws, it only lights up the Refresh button.
+  setInterval(() => {
+    if (document.visibilityState === 'visible') refreshIfChanged();
+  }, CHECK_MS);
   $('#collapseAll').addEventListener('click', () => {
     track('collapse-all', { collapsed: true });
     setAllCollapsed(true);
