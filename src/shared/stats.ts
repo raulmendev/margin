@@ -27,7 +27,7 @@ const AREAS = [
   'page',
 ] as const;
 const PASTE_TARGETS = ['note-editor', 'summary', 'search', 'filter', 'branch', 'other'] as const;
-const SHORTCUTS = ['j', 'k', 'x', 'o', 'v', '/', 'f', 'N', '?', 'c', '[', ']', 'Enter', 'Shift+Enter'] as const;
+const SHORTCUTS = ['j', 'k', 'x', 'o', 'v', '/', 'f', 'N', '?', 'c', '[', ']', 'r', 'Enter', 'Shift+Enter'] as const;
 const SETTINGS: Record<string, readonly string[]> = {
   ctx: ['3', '10', 'full'],
   mode: ['pr', 'tips'],
@@ -50,6 +50,8 @@ export const STAT_KEYS: ReadonlySet<string> = new Set([
   'diffs.failed',
   'refresh',
   'refresh.unviewed',
+  'refresh.clicked',
+  'refresh.clicked-pending',
   'errors',
   'branch-picker',
   ...['input', 'swap', 'picker'].map((v) => `refs.${v}`),
@@ -126,6 +128,9 @@ export function statsFor(e: UsageEvent): Counts {
     case 'refresh':
       add('refresh');
       add('refresh.unviewed', num(e['unviewed']));
+      break;
+    case 'refresh-click':
+      add(e['pending'] ? 'refresh.clicked-pending' : 'refresh.clicked');
       break;
     case 'branch-picker':
       add('branch-picker');

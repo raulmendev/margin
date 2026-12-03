@@ -3,7 +3,7 @@
 import { type ExpandDirection, expandGap } from '../diff/expand.ts';
 import { prepareFile } from '../diff/prepare.ts';
 import type { CommitRange } from '../shared/api.ts';
-import { loadDiff, redraw, refreshIfChanged, setView, setViewed, syncViewButtons } from './actions.ts';
+import { applyRefresh, loadDiff, redraw, refreshIfChanged, setView, setViewed, syncViewButtons } from './actions.ts';
 import { rangeIndexes, rangeOf, renderCommitsMenu, syncCommitsButton } from './commits.ts';
 import { $, $$, debounce, toast } from './dom.ts';
 import { markMatches } from './highlights.ts';
@@ -116,7 +116,8 @@ function bindToolbar(): void {
   reloadOn('#ws', (el) => (prefs.ws = el.checked));
   reloadOn('#wt', (el) => (prefs.uncommitted = el.checked));
   input('#stats').addEventListener('change', (e) => setCounting((e.target as HTMLInputElement).checked));
-  // Back from your editor: pick up whatever you changed meanwhile.
+  $('#refreshBtn').addEventListener('click', applyRefresh);
+  // Back from your editor: notice whatever you changed meanwhile, and offer it on the Refresh button.
   window.addEventListener('focus', refreshIfChanged);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') refreshIfChanged();
@@ -355,7 +356,7 @@ function bindKeyboard(): void {
     const typing = e.target instanceof Element && e.target.closest('input, textarea, select');
     if (typing || document.querySelector('dialog[open]') || e.metaKey || e.ctrlKey || e.altKey) return;
     const f = state.files[state.current];
-    if ('jkxov/fN?c[]'.includes(e.key)) track('key', { key: e.key, via: 'shortcut' });
+    if ('jkxov/fN?c[]r'.includes(e.key)) track('key', { key: e.key, via: 'shortcut' });
     switch (e.key) {
       case 'j':
         stepFile(1);
@@ -391,6 +392,9 @@ function bindKeyboard(): void {
         break;
       case 'f':
         input('#filter').focus();
+        break;
+      case 'r':
+        applyRefresh();
         break;
       case 'N':
         openNotesDialog();

@@ -61,16 +61,21 @@ function showUncommittedTag(): void {
 }
 
 /**
- * Load the diff for the branches in the toolbar. `refresh` is a quiet re-check after you come back
- * to the tab: nothing happens unless the files changed, and then you keep your place.
+ * How a load treats the diff already on screen. `check` is a quiet look after you come back to the
+ * tab: it never redraws, it only lights up the Refresh button when the files changed, so the code
+ * you're reading doesn't jump. `apply` is that button: it redraws, keeping your place.
  */
-export async function loadDiff({ refresh = false } = {}): Promise<void> {
+type Refresh = 'check' | 'apply' | null;
+
+/** Load the diff for the branches in the toolbar. */
+export async function loadDiff({ refresh = null as Refresh } = {}): Promise<void> {
   const seq = ++loadSeq;
   try {
     await load(refresh, () => seq !== loadSeq);
   } catch (e) {
-    // Most likely the server was stopped. A quiet refresh stays quiet; the next one tries again.
-    if (refresh || seq !== loadSeq) return;
+    // Most likely the server was stopped. A quiet check stays quiet; the next one tries again.
+    if (seq !== loadSeq || refresh === 'check') return;
+    if (refresh === 'apply') return toast("Couldn't refresh. Is margin still running?");
     const message = e instanceof Error ? e.message : String(e);
     track('diff-error', { message });
     showLoadError(`Couldn't load the diff: ${message}. Is margin still running?`);
@@ -83,16 +88,33 @@ export async function loadDiff({ refresh = false } = {}): Promise<void> {
 let loadSeq = 0;
 let loading = false;
 
+/** Light up the Refresh button when the files changed since what's on screen. */
+function setPending(pending: boolean): void {
+  const btn = $('#refreshBtn');
+  btn.classList.toggle('pending', pending);
+  btn.textContent = pending ? '↻ New changes' : '↻';
+  btn.title = pending ? 'Files changed since this diff was loaded: show them (r)' : 'Reload the diff (r)';
+}
+
+/** The Refresh button: show what changed, keeping your place. */
+export function applyRefresh(): void {
+  // Redrawing would throw away a note you're typing.
+  if (editorOpen()) return toast('Save or cancel your note first, then refresh');
+  track('refresh-click', { pending: $('#refreshBtn').classList.contains('pending') });
+  void loadDiff({ refresh: 'apply' });
+}
+
 function showLoadError(message: string): void {
   $('#files').innerHTML = `<p class="empty-state">${esc(message)}</p>`;
   state.files = [];
   state.loadedPair = null;
   state.shown = '';
+  setPending(false);
   renderTree();
   updateProgress();
 }
 
-async function load(refresh: boolean, stale: () => boolean): Promise<void> {
+async function load(refresh: Refresh, stale: () => boolean): Promise<void> {
   loading = true;
   const main = $('#files');
   const range = state.range;
@@ -110,8 +132,10 @@ async function load(refresh: boolean, stale: () => boolean): Promise<void> {
   const uncommitted = paths?.length ? new Set(paths) : null;
   // On main with nothing uncommitted there's nothing to show: ask which branch to review.
   if (state.base === state.head && !uncommitted && !range) {
+    if (refresh === 'check') return state.loadedPair ? setPending(true) : undefined;
     state.uncommitted = null;
     state.shown = '';
+    setPending(false);
     showUncommittedTag();
     return refresh && !state.loadedPair ? undefined : showBranchPicker();
   }
@@ -132,9 +156,19 @@ async function load(refresh: boolean, stale: () => boolean): Promise<void> {
   const patch = res.ok ? await res.text() : '';
   if (stale()) return;
   const shown = `${params}\n${[...(uncommitted ?? [])].join('\0')}\n${patch}`;
-  // Redrawing would throw away a note you're typing: the next refresh tries again.
-  if (refresh && (shown === state.shown || !res.ok || editorOpen())) return;
+  if (refresh && (shown === state.shown || !res.ok)) {
+    if (refresh === 'apply') {
+      setPending(false);
+      toast(res.ok ? 'Already up to date' : "Couldn't refresh");
+    }
+    return;
+  }
+  // Never redraw on its own: the code would jump while you read it. The Refresh button shows it.
+  if (refresh === 'check') return setPending(true);
+  // Redrawing would throw away a note you're typing.
+  if (editorOpen()) return;
   state.shown = shown;
+  setPending(false);
   state.uncommitted = uncommitted;
   showUncommittedTag();
   if (!res.ok) {
@@ -237,9 +271,8 @@ export function setViewed(f: FileView, viewed: boolean, via: 'checkbox' | 'x'): 
   if (viewed) goToFile(f);
 }
 
-/** Coming back to the tab: your files may have changed while you were away. */
+/** Coming back to the tab: your files may have changed while you were away. Only flags it, never redraws. */
 export function refreshIfChanged(): void {
-  // Redrawing would throw away a note you're typing.
-  if (loading || !prefs.uncommitted || !state.checkedOut || editorOpen()) return;
-  void loadDiff({ refresh: true });
+  if (loading || !prefs.uncommitted || !state.checkedOut) return;
+  void loadDiff({ refresh: 'check' });
 }

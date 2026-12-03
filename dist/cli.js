@@ -27,7 +27,7 @@ var AREAS = [
   "page"
 ];
 var PASTE_TARGETS = ["note-editor", "summary", "search", "filter", "branch", "other"];
-var SHORTCUTS = ["j", "k", "x", "o", "v", "/", "f", "N", "?", "c", "[", "]", "Enter", "Shift+Enter"];
+var SHORTCUTS = ["j", "k", "x", "o", "v", "/", "f", "N", "?", "c", "[", "]", "r", "Enter", "Shift+Enter"];
 var SETTINGS = {
   ctx: ["3", "10", "full"],
   mode: ["pr", "tips"],
@@ -44,6 +44,8 @@ var STAT_KEYS = /* @__PURE__ */ new Set([
   "diffs.failed",
   "refresh",
   "refresh.unviewed",
+  "refresh.clicked",
+  "refresh.clicked-pending",
   "errors",
   "branch-picker",
   ...["input", "swap", "picker"].map((v) => `refs.${v}`),

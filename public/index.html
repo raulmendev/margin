@@ -68,6 +68,7 @@
       </div>
 
       <div class="tools">
+        <button id="refreshBtn" title="Reload the diff (r)">↻</button>
         <button id="viewBtn" popovertarget="viewMenu" title="Layout, context, whitespace and more">View ▾</button>
         <button id="notesBtn" class="primary">Notes <span id="notesCount" class="badge">0</span></button>
       </div>
@@ -165,6 +166,8 @@
         <dd>Pick commits</dd>
         <dt><kbd>[</kbd> / <kbd>]</kbd></dt>
         <dd>Previous / next commit (or back to all changes)</dd>
+        <dt><kbd>r</kbd></dt>
+        <dd>Refresh: show changes made since the diff loaded</dd>
         <dt><kbd>N</kbd></dt>
         <dd>Open notes</dd>
         <dt>Click a line number</dt>
