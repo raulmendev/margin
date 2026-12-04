@@ -125,7 +125,10 @@ function bindToolbar(): void {
   reloadOn('#ctx', (el) => (prefs.ctx = el.value));
   reloadOn('#mode', (el) => (prefs.mode = el.value === 'tips' ? 'tips' : 'pr'));
   reloadOn('#ws', (el) => (prefs.ws = el.checked));
-  reloadOn('#wt', (el) => (prefs.uncommitted = el.checked));
+  reloadOn('#wt', (el) => {
+    prefs.uncommitted = el.checked;
+    state.showsUncommittedFromUrl = null;
+  });
   input('#stats').addEventListener('change', (e) => setCounting((e.target as HTMLInputElement).checked));
   $('#refreshBtn').addEventListener('click', applyRefresh);
   // Back from your editor: notice whatever you changed meanwhile, and offer it on the Refresh button.

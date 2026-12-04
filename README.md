@@ -51,9 +51,11 @@ your `origin/…` branches; nothing else Margin does changes your repo. `margin 
 - Show the code around a change: **File start** reveals the imports at the top, and each hidden
   stretch between or after changes can be opened 20 lines at a time or all at once.
 - Uncommitted changes included: when the branch you're reviewing is the one checked out, the diff
-  goes up to the files on disk, new untracked files too, each tagged **uncommitted**. Come back to
-  the tab after editing and it refreshes in place; a file you'd marked viewed that changed since is
-  unticked. Turn it off with "Include uncommitted changes" in the **View** menu.
+  goes up to the files on disk, new untracked files too, each tagged **uncommitted**. When
+  something changes, the **↻** button lights up: click it (or press `r`) to update the diff. A file
+  you'd marked viewed that changed since is unticked. Turn uncommitted changes off with "Include
+  uncommitted changes" in the **View** menu, or set them in a link with `&uncommitted=1` or
+  `&uncommitted=0`.
 - Pick commits: **All commits ▾** next to the branches (or `c`) lists the branch's commits. Click
   one to see only its changes, Shift-click another to take in the ones between, and step through
   them with `[` and `]`. Notes and viewed ticks made there are kept per commit, apart from the

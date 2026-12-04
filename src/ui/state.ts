@@ -74,6 +74,7 @@ export const prefs: Prefs = {
   ...validPrefs(readJson<Partial<Prefs>>(STORAGE_PREFIX + 'prefs') ?? {}),
 };
 export const savePrefs = (): void => localStorage.setItem(STORAGE_PREFIX + 'prefs', JSON.stringify(prefs));
+export const showsUncommitted = (): boolean => state.showsUncommittedFromUrl ?? prefs.uncommitted;
 
 export const state = {
   meta: {
@@ -94,6 +95,7 @@ export const state = {
   commitsTruncated: false,
   /** Only these commits' changes are on screen; null shows the whole branch. */
   range: null as CommitRange | null,
+  showsUncommittedFromUrl: null as boolean | null,
   /** The pair currently on screen, so a reload of the same pair can keep what was collapsed. */
   loadedPair: null as string | null,
   files: [] as FileView[],

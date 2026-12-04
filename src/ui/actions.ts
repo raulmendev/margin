@@ -19,6 +19,7 @@ import {
   prefs,
   savePrefs,
   saveReview,
+  showsUncommitted,
   state,
   toView,
   type View,
@@ -153,10 +154,12 @@ async function load(refresh: Refresh, stale: () => boolean): Promise<void> {
   loading = true;
   const main = $('#files');
   const range = state.range;
-  history.replaceState(null, '', `?${new URLSearchParams({ base: state.base, head: state.head, ...(range ?? {}) })}`);
+  const query = new URLSearchParams({ base: state.base, head: state.head, ...(range ?? {}) });
+  if (state.showsUncommittedFromUrl !== null) query.set('uncommitted', state.showsUncommittedFromUrl ? '1' : '0');
+  history.replaceState(null, '', `?${query}`);
   // Picked commits are history: uncommitted changes aren't part of them.
   const [{ paths, skipped }, commits] = await Promise.all([
-    prefs.uncommitted && !range ? fetchUncommitted() : { paths: null, skipped: [] },
+    showsUncommitted() && !range ? fetchUncommitted() : { paths: null, skipped: [] },
     fetchCommits(state.base, state.head),
   ]);
   if (stale()) return;
@@ -282,7 +285,7 @@ export function syncViewButtons(): void {
     prefs.ctx !== '3' && (prefs.ctx === 'full' ? 'full files' : `${prefs.ctx} lines of context`),
     prefs.mode === 'tips' && 'comparing branch tips',
     prefs.ws && 'whitespace hidden',
-    !prefs.uncommitted && 'uncommitted changes left out',
+    !showsUncommitted() && 'uncommitted changes left out',
   ].filter(Boolean);
   const btn = $('#viewBtn');
   btn.classList.toggle('changed', changed.length > 0);

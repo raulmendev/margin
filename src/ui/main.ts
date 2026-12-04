@@ -5,7 +5,7 @@ import { esc } from '../shared/html.ts';
 import { loadDiff, syncViewButtons } from './actions.ts';
 import { $ } from './dom.ts';
 import { bindEvents } from './events.ts';
-import { prefs, state } from './state.ts';
+import { prefs, showsUncommitted, state } from './state.ts';
 import { startTracking } from './usage.ts';
 
 async function init(): Promise<void> {
@@ -16,6 +16,9 @@ async function init(): Promise<void> {
   const from = qs.get('from');
   const to = qs.get('to');
   if (from && to) state.range = { from, to };
+  const uncommitted = qs.get('uncommitted');
+  if (uncommitted === '1' || uncommitted === 'true') state.showsUncommittedFromUrl = true;
+  if (uncommitted === '0' || uncommitted === 'false') state.showsUncommittedFromUrl = false;
 
   $('#repo').textContent = state.meta.repo;
   $('#branches').innerHTML = state.meta.branches.map((b) => `<option value="${esc(b)}">`).join('');
@@ -24,7 +27,7 @@ async function init(): Promise<void> {
   $<HTMLSelectElement>('#ctx').value = prefs.ctx;
   $<HTMLSelectElement>('#mode').value = prefs.mode;
   $<HTMLInputElement>('#ws').checked = prefs.ws;
-  $<HTMLInputElement>('#wt').checked = prefs.uncommitted;
+  $<HTMLInputElement>('#wt').checked = showsUncommitted();
   syncViewButtons();
   startTracking(state.meta);
   bindEvents();
